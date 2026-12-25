@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { DEFAULTS, FETCH_MODELS, PKG_ROOT, type Config } from '../config';
 import { projectPaths } from '../project/paths';
 import { readJson, writeJson } from '../project/store';
-import { ProjectMetaSchema, ScriptSchema, type GlossaryEntry, type VoiceManifest } from '../project/types';
+import { ProjectMetaSchema, ScriptSchema, type GlossaryEntry, type ProjectMeta, type VoiceManifest } from '../project/types';
 
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -19,6 +19,11 @@ export function applyPronunciation(text: string, glossary: GlossaryEntry[]): str
   const alternation = entries.map((g) => escapeRegex(g.term)).join('|');
   const re = new RegExp(`(?<![\\p{L}\\p{N}])(?:${alternation})(?![\\p{L}\\p{N}])`, 'giu');
   return text.replace(re, (m) => spoken.get(m.toLowerCase()) ?? m);
+}
+
+/** The voice a project asks for, else the configured default. */
+export function resolveVoice(meta: ProjectMeta, cfg: Config): string {
+  return meta.settings?.voice ?? cfg.ttsVoice;
 }
 
 export function wavDurationMs(buf: Buffer): number {
@@ -67,7 +72,7 @@ export async function runVoice(
   await mkdir(p.voiceDir, { recursive: true });
 
   const synth = fileURLToPath(new URL('../../tools/tts/synth.py', import.meta.url));
-  const child = spawn(python, [synth, '--model', model, '--voices', voices, '--voice', cfg.ttsVoice], {
+  const child = spawn(python, [synth, '--model', model, '--voices', voices, '--voice', resolveVoice(meta, cfg)], {
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   let stderr = '';
