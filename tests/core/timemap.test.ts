@@ -64,6 +64,12 @@ describe('buildTimeMap gaps', () => {
     expect(gapOut(map)).toBeCloseTo(3000, 6);
   });
 
+  it('mouse moves alone do not count as activity: an idle gap with only moves is trimmed', () => {
+    const moves: RecEvent[] = Array.from({ length: 30 }, (_, i) => ({ t: 100 + i * 100, type: 'move', x: i, y: i }));
+    const map = buildTimeMap({ beats: [b(1, 3000, 4000)], narrationMs: { 1: 1000 }, events: moves, srcDurationMs: 4000 });
+    expect(gapOut(map)).toBeCloseTo(500, 6);
+  });
+
   it('zero beats and no events still gives totalOutMs > 0', () => {
     const map = buildTimeMap({ beats: [], narrationMs: {}, events: [], srcDurationMs: 10_000 });
     expect(map.totalOutMs).toBeGreaterThan(0);

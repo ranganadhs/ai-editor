@@ -7,7 +7,9 @@ fetch() { # url dest
   mkdir -p "$(dirname "$2")"
   if [ -s "$2" ]; then echo "already present: $2"; return; fi
   echo "downloading $2"
-  curl -L --fail --progress-bar -o "$2.part" "$1"
+  # resume partial downloads; abort and retry when the connection stalls
+  curl -L --fail --progress-bar -C - --retry 8 --retry-delay 2 --retry-all-errors \
+    --speed-time 30 --speed-limit 20000 -o "$2.part" "$1"
   mv "$2.part" "$2"
 }
 

@@ -39,7 +39,7 @@ export function buildTimeMap(
     });
     if (g <= o.idleTrimThresholdMs) {
       drafts.push(gap(start, end, 1));
-    } else if (!input.events.some((e) => e.t >= start && e.t < end)) {
+    } else if (!input.events.some((e) => e.type !== 'move' && e.t >= start && e.t < end)) {
       drafts.push(gap(start, end, g / o.idleKeepMs));
     } else if (g <= o.gapRealtimeMs) {
       drafts.push(gap(start, end, 1));

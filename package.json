@@ -10,10 +10,12 @@
     "test": "vitest run",
     "cli": "tsx src/cli.ts",
     "typecheck": "tsc --noEmit",
-    "fixture": "tsx scripts/make-fixture.ts fixtures/generated/acme-demo"
+    "fixture": "tsx scripts/make-fixture.ts fixtures/generated/acme-demo",
+    "build:render": "tsx scripts/build-render.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
+    "electron": "^45.8.2",
     "esbuild": "^0.28.2",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
