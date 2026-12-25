@@ -1,18 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseUtterances } from '../../src/stages/rewrite';
 import {
   applyWordEdit,
   DEFAULT_UNSURE_THRESHOLD,
+  editTranscript,
   replaceLineText,
   saveTranscript,
   transcriptLines,
   unsureGroups,
 } from '../../src/review/transcript';
 import { projectPaths } from '../../src/project/paths';
-import type { Transcript, Word } from '../../src/project/types';
+import { readJson, writeJson } from '../../src/project/store';
+import { runRewrite, type ChatFn } from '../../src/stages/rewrite';
+import { STAGE_NAMES, ScriptSchema, type ProjectMeta, type Transcript, type Word } from '../../src/project/types';
 
 const w = (text: string, start: number, end: number, confidence?: number): Word =>
   confidence === undefined ? { text, start, end } : { text, start, end, confidence };
@@ -182,5 +185,70 @@ describe('saveTranscript', () => {
     const original = JSON.parse(await readFile(join(root, 'work', 'transcript.original.json'), 'utf8'));
     expect(original).toEqual(first);
     expect(JSON.parse(await readFile(p.transcript, 'utf8'))).toEqual(third);
+  });
+});
+
+describe('editTranscript', () => {
+  const exists = (path: string) => access(path).then(() => true, () => false);
+
+  async function project() {
+    const root = await mkdtemp(join(tmpdir(), 'dp-edit-'));
+    const p = projectPaths(root);
+    const meta: ProjectMeta = {
+      version: 1,
+      viewport: { width: 1280, height: 720, dpr: 1 },
+      fps: 30,
+      srcDurationMs: 5000,
+      glossary: [],
+      stages: Object.fromEntries(STAGE_NAMES.map((s) => [s, { doneAt: 'x' }])),
+    };
+    await writeJson(p.meta, meta);
+    await writeJson(p.transcript, sample());
+    await writeJson(p.script, { status: 'approved', beats: [] });
+    await mkdir(p.voiceDir, { recursive: true });
+    await writeFile(join(p.voiceDir, '0.wav'), 'x');
+    await writeJson(p.timeMap, { segments: [], totalOutMs: 0 });
+    await writeJson(p.zoomPlan, { keyframes: [], crossfades: [] });
+    await mkdir(join(root, 'raw'), { recursive: true });
+    await writeFile(p.events, '');
+    return { root, p };
+  }
+
+  it('rewrites the file, keeps the original once, and removes the script and every later output (Review Focus 3)', async () => {
+    const { root, p } = await project();
+    const out = await editTranscript(root, (t) => applyWordEdit(t, 4, 'customer'));
+    expect(out.words[4].text).toBe('customer.');
+    expect((await readJson(p.transcript, (await import('../../src/project/types')).TranscriptSchema)).words[4].text).toBe('customer.');
+    expect(JSON.parse(await readFile(join(root, 'work', 'transcript.original.json'), 'utf8')).words[4].text).toBe('costumer.');
+    for (const gone of [p.script, p.voiceDir, p.timeMap, p.zoomPlan]) expect(await exists(gone)).toBe(false);
+    await editTranscript(root, (t) => applyWordEdit(t, 7, 'customer'));
+    expect(JSON.parse(await readFile(join(root, 'work', 'transcript.original.json'), 'utf8')).words[4].text).toBe('costumer.');
+  });
+
+  it('a function that empties the transcript leaves no words, and the next rewrite writes an empty script instead of crashing (Review Focus 2)', async () => {
+    const { root, p } = await project();
+    await editTranscript(root, () => ({ words: [] }));
+    let called = 0;
+    const chat: ChatFn = async () => {
+      called++;
+      return '{"beats":[]}';
+    };
+    const script = await runRewrite(root, chat, async () => {});
+    expect(script.beats).toEqual([]);
+    expect(called).toBe(0);
+    expect((await readJson(p.script, ScriptSchema)).beats).toEqual([]);
+  });
+
+  it('the rewrite stage reads the edited text', async () => {
+    const { root } = await project();
+    await editTranscript(root, (t) => applyWordEdit(t, 4, 'customer', { similar: true }));
+    let prompt = '';
+    const chat: ChatFn = async (req) => {
+      prompt += req.user;
+      return JSON.stringify({ beats: [{ id: 0, text: 'x' }, { id: 1, text: 'y' }] });
+    };
+    await runRewrite(root, chat, async () => {});
+    expect(prompt).toContain('customer.');
+    expect(prompt).not.toContain('costumer');
   });
 });

@@ -2,8 +2,9 @@ import { copyFile, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { FILLERS } from '../core/guard';
 import { projectPaths } from '../project/paths';
-import { writeJson } from '../project/store';
-import type { Transcript, Word } from '../project/types';
+import { readJson, writeJson } from '../project/store';
+import { TranscriptSchema, type Transcript, type Word } from '../project/types';
+import { invalidateFrom } from './invalidate';
 import { groupWordIndexes } from '../stages/rewrite';
 
 export const DEFAULT_UNSURE_THRESHOLD = 0.55;
@@ -124,4 +125,16 @@ export async function saveTranscript(root: string, t: Transcript): Promise<void>
   const hasOriginal = await stat(original).then(() => true, () => false);
   if (!hasOriginal) await copyFile(p.transcript, original).catch(() => {});
   await writeJson(p.transcript, t);
+}
+
+/**
+ * Applies an edit to the saved transcript. Everything built from the old text (script, voice, timing, zooms,
+ * render) is discarded, so the next run starts again from the rewrite.
+ */
+export async function editTranscript(root: string, fn: (t: Transcript) => Transcript): Promise<Transcript> {
+  const p = projectPaths(root);
+  const next = fn(await readJson(p.transcript, TranscriptSchema));
+  await saveTranscript(root, next);
+  await invalidateFrom(root, 'rewrite');
+  return next;
 }
