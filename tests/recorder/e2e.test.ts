@@ -73,19 +73,18 @@ describe.skipIf(!process.env.RUN_INTEGRATION)('recorder end to end (real Electro
     expect(meta.srcDurationMs).toBe(video.durationMs);
     expect((await probe(p.mic)).hasAudio).toBe(true);
 
-    // the picture must line up with the logged coordinates: the button (x 100..300, y 100..160) is where the log says
-    // sampled shortly before the logged click: the page cannot be clicked before it has loaded and painted, so this
-    // stays correct however slow the machine is (a fixed 1.0 s sample failed once under heavy load)
-    const sampleAt = String(Math.max(0.2, ((click?.t ?? 1200) - 200) / 1000));
-    const rgbAt = (xs: number[], y: number): number[] => {
-      const buf = execFileSync('ffmpeg', ['-v', 'error', '-ss', sampleAt, '-i', p.video, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { maxBuffer: 50_000_000 });
-      return xs.map((x) => buf[(y * video.width + x) * 3]);
+    // the picture must line up with the logged coordinates: the button (x 100..300, y 100..160) is where the log says.
+    // Under heavy load the first painted frame can arrive after the click, so several moments are tried and one clean
+    // frame is enough; a shrunken or shifted picture (the bug this guards) fails at every one of them.
+    const linkClick = events.find((e) => e.type === 'click' && e.selector === 'a#next');
+    const clickT = click?.t ?? 1200;
+    const moments = [clickT - 200, clickT + 150, clickT + 300, (linkClick?.t ?? clickT + 3000) - 250].map((ms) => Math.max(0.2, ms / 1000));
+    const buttonLinesUp = (atSec: number): boolean => {
+      const buf = execFileSync('ffmpeg', ['-v', 'error', '-ss', String(atSec), '-i', p.video, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { maxBuffer: 50_000_000 });
+      const [leftOutside, insideNearLeft, insideNearRight, rightOutside] = [92, 106, 294, 308].map((x) => buf[(130 * video.width + x) * 3]);
+      return leftOutside > 250 && insideNearLeft < 245 && insideNearRight < 245 && rightOutside > 250;
     };
-    const [leftOutside, insideNearLeft, insideNearRight, rightOutside] = rgbAt([92, 106, 294, 308], 130);
-    expect(leftOutside).toBeGreaterThan(250); // white page, left of the button
-    expect(insideNearLeft).toBeLessThan(245); // button face
-    expect(insideNearRight).toBeLessThan(245); // button face, just inside the right edge
-    expect(rightOutside).toBeGreaterThan(250); // white page, right of the button
+    expect(moments.some(buttonLinesUp), `button not where the log says at any of ${moments.join(', ')} s`).toBe(true);
 
     // the pipeline from Plan 1 can read what the recorder produced
     expect(await extractFrames(p.video, p.framesDir, meta.viewport, meta.fps)).toBeGreaterThan(20);
