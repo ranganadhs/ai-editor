@@ -124,4 +124,12 @@ describe('setProjectSettings', () => {
     const meta = await setProjectSettings(root, { voice: 'af_bella' });
     expect(meta.settings).toEqual({ zoomStrength: 'subtle', voice: 'af_bella' });
   });
+
+  it('rejects an invalid value without touching project.json', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dp-set-bad-'));
+    const p = projectPaths(root);
+    await writeJson(p.meta, baseMeta());
+    await expect(setProjectSettings(root, { zoomStrength: 'extreme' } as never)).rejects.toThrow();
+    expect((await readJson(p.meta, ProjectMetaSchema)).settings?.zoomStrength).toBeUndefined();
+  });
 });

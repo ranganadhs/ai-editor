@@ -59,10 +59,11 @@ describe('glossary editing', () => {
     expect(Object.keys((await readJson(p.meta, ProjectMetaSchema)).stages)).toHaveLength(6);
   });
 
-  it('a new term that has a spoken form also changes nothing already voiced, because no line uses it yet', async () => {
+  it('a new term with a spoken form invalidates voice (the usual reason to add one is a mispronunciation just heard)', async () => {
     const { root, p } = await project();
     await addGlossaryTerm(root, { term: 'SQL', spoken: 'sequel' });
-    expect(await exists(p.voiceDir)).toBe(true);
+    expect(await exists(p.voiceDir)).toBe(false);
+    expect(await exists(p.script)).toBe(true);
   });
 
   it('a changed spoken form invalidates voice and later outputs but keeps the script', async () => {

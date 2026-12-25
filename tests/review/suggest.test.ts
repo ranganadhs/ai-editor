@@ -89,4 +89,9 @@ describe('suggestWords', () => {
   it('ignores clicks with no text', () => {
     expect(suggestWords('plan', ctx({ events: [click(null)] }))).toEqual([]);
   });
+
+  it('never suggests the word itself in another casing from the transcript', () => {
+    const transcript: Transcript = { words: [{ text: 'The', start: 0, end: 1, confidence: 0.95 }] };
+    expect(suggestWords('the', ctx({ transcript }))).toEqual([]);
+  });
 });

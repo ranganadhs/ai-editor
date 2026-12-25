@@ -24,12 +24,13 @@ export interface TranscriptReview {
 }
 
 /** Everything the "Check what we heard" screen shows. */
-export async function getTranscriptReview(root: string): Promise<TranscriptReview> {
+export async function getTranscriptReview(root: string, threshold?: number): Promise<TranscriptReview> {
   const p = projectPaths(root);
   const transcript = await readOrExplain(p.transcript, TranscriptSchema, 'transcribe');
   const meta = await readJson(p.meta, ProjectMetaSchema);
   const events = await readEvents(p.events).catch(() => []);
-  const groups = unsureGroups(transcript).map((g) => ({
+  const limit = threshold ?? meta.settings?.confidenceThreshold ?? DEFAULT_UNSURE_THRESHOLD;
+  const groups = unsureGroups(transcript, limit).map((g) => ({
     ...g,
     suggestions: suggestWords(g.text, { events, glossary: meta.glossary, transcript }),
   }));
@@ -37,7 +38,7 @@ export async function getTranscriptReview(root: string): Promise<TranscriptRevie
     lines: transcriptLines(transcript),
     groups,
     unsureCount: groups.reduce((n, g) => n + g.count, 0),
-    threshold: DEFAULT_UNSURE_THRESHOLD,
+    threshold: limit,
   };
 }
 

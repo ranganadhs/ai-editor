@@ -59,7 +59,8 @@ export function suggestWords(
     const nc = normalize(c.text);
     if (!nc) continue;
     if (nc === nw) {
-      if (c.text !== input) scored.push({ s: { text: c.text, source: c.source }, dist: 0 }); // casing/spelling fix
+      // only the screen and the glossary say how something is really spelled; elsewhere in the transcript it is just the same word
+      if (c.text !== input && c.source !== 'transcript') scored.push({ s: { text: c.text, source: c.source }, dist: 0 }); // casing/spelling fix
       continue;
     }
     const dist = editDistance(nw, nc);

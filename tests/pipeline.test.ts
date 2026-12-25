@@ -229,4 +229,64 @@ describe('runRetime / runZoom', () => {
     await runRetime(root);
     expect((await runZoom(root)).keyframes).toEqual([]);
   });
+
+  describe('stale state', () => {
+    it('re-running from rewrite after a finished project removes the old final video and voice', async () => {
+      const { root, p } = await project();
+      await mkdir(p.voiceDir, { recursive: true });
+      await writeFile(join(p.voiceDir, '0.wav'), 'x');
+      await mkdir(join(p.final, '..'), { recursive: true });
+      await writeFile(p.final, 'x');
+      await writeJson(p.transcript, confident);
+      const { fns } = fakes(p, cleanScript);
+      await runPipeline(root, { from: 'rewrite' }, fns);
+      const { access } = await import('node:fs/promises');
+      const gone = (f: string) => access(f).then(() => false, () => true);
+      expect(await gone(p.final)).toBe(true);
+      expect(await gone(p.voiceDir)).toBe(true);
+    });
+
+    it('a plain re-run does not re-transcribe over a hand-corrected transcript', async () => {
+      const { root, p } = await project();
+      await writeJson(p.transcript, { words: [{ text: 'customer', start: 0, end: 300, confidence: 0.3, edited: true }] });
+      const { fns, calls } = fakes(p, cleanScript);
+      await runPipeline(root, { auto: true }, fns);
+      expect(calls).not.toContain('transcribe');
+      expect(calls[0]).toBe('rewrite');
+    });
+
+    it('an explicit --from transcribe does re-transcribe', async () => {
+      const { root, p } = await project();
+      await writeJson(p.transcript, { words: [{ text: 'customer', start: 0, end: 300, confidence: 0.3, edited: true }] });
+      const { fns, calls } = fakes(p, cleanScript);
+      await runPipeline(root, { from: 'transcribe', auto: true }, fns);
+      expect(calls[0]).toBe('transcribe');
+    });
+
+    it('remembers the confidence threshold so the review shows what the run stopped for', async () => {
+      const { root, p } = await project();
+      const t: Transcript = { words: [{ text: 'hello', start: 0, end: 300, confidence: 0.6 }] };
+      const { fns } = fakes(p, cleanScript, undefined, t);
+      const r = await runPipeline(root, { auto: true, confidenceThreshold: 0.7 }, fns);
+      expect(r.reviewKind).toBe('transcript');
+      const { getTranscriptReview } = await import('../src/review/readModels');
+      const review = await getTranscriptReview(root);
+      expect(review.threshold).toBe(0.7);
+      expect(review.unsureCount).toBe(1);
+    });
+
+    it('emits an error event when work after a stage fails, and tolerates an async listener that rejects', async () => {
+      const { root, p } = await project();
+      const { fns } = fakes(p, cleanScript);
+      const events: string[] = [];
+      const bad = async () => {
+        throw new Error('listener');
+      };
+      await runPipeline(root, { auto: true }, fns, bad as never);
+      // post-stage failure: break project.json after transcribe
+      const broken = { ...fns, transcribe: async () => { await writeJson(p.transcript, confident); await writeFile(p.meta, '{not json'); } } as StageFns;
+      await expect(runPipeline(root, { auto: true }, broken, (e) => events.push(e.type))).rejects.toThrow();
+      expect(events.filter((e) => e === 'error')).toHaveLength(1);
+    });
+  });
 });

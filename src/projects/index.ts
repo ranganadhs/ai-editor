@@ -47,7 +47,7 @@ async function summarize(base: string, id: string): Promise<ProjectSummary | nul
   const metaParsed = ProjectMetaSchema.safeParse(await readJsonLoose(p.meta));
   const session = (await readJsonLoose(join(root, 'raw', 'session.json'))) as { name?: string; clockStartEpochMs?: number } | null;
   const name = (metaParsed.success && metaParsed.data.name) || session?.name || nameFromId(id);
-  const createdMs = session?.clockStartEpochMs ?? (await stat(root)).birthtimeMs;
+  const createdMs = Number.isFinite(session?.clockStartEpochMs) ? (session!.clockStartEpochMs as number) : (await stat(root)).birthtimeMs;
   return {
     id,
     root,

@@ -58,7 +58,7 @@ async function main(argv: string[]): Promise<number> {
           console.log(`Then continue:           ai-editor process "${root}" --from rewrite`);
         } else {
           console.log(`\nScript ready for review: ${result.reviewPath}`);
-          console.log(`Edit it if needed, then run:\n  ai-editor approve ${root} && ai-editor process ${root} --from voice`);
+          console.log(`Edit it if needed, then run:\n  ai-editor approve "${root}" && ai-editor process "${root}" --from voice`);
         }
         return 0;
       }

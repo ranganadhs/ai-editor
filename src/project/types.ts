@@ -41,6 +41,8 @@ export type ZoomStrength = z.infer<typeof ZoomStrengthSchema>;
 export const ProjectSettingsSchema = z.object({
   zoomStrength: ZoomStrengthSchema.optional(),
   voice: z.string().optional(),
+  /** Words below this confidence are shown as "check this"; remembered so the review matches the run. */
+  confidenceThreshold: z.number().min(0).max(1).optional(),
 });
 export type ProjectSettings = z.infer<typeof ProjectSettingsSchema>;
 

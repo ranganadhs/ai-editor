@@ -1,5 +1,8 @@
 import type { PipelineEvent, StageFn } from './engine/events';
 import { projectPaths } from './project/paths';
+import { rm } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { invalidateFrom } from './review/invalidate';
 import { readJson, writeJson } from './project/store';
 import { ProjectMetaSchema, ScriptSchema, STAGE_NAMES, TranscriptSchema, type StageName } from './project/types';
 import { unsureGroups, DEFAULT_UNSURE_THRESHOLD } from './review/transcript';
@@ -49,7 +52,8 @@ export async function runPipeline(
   // a faulty listener must never stop the pipeline
   const emit = (e: PipelineEvent) => {
     try {
-      onEvent?.(e);
+      // an async listener that rejects must not become an unhandled rejection
+      void Promise.resolve(onEvent?.(e)).catch(() => {});
     } catch {
       /* ignored */
     }
@@ -58,7 +62,20 @@ export async function runPipeline(
     emit({ type: 'stopped-for-review', kind: r.reviewKind, path: r.reviewPath });
     return r;
   };
-  const start = opts.from ? STAGES.indexOf(opts.from) : 0;
+  let start = opts.from ? STAGES.indexOf(opts.from) : 0;
+  if (!opts.from) {
+    // a plain re-run must never throw away words the user already corrected; --from transcribe is the explicit way
+    const existing = await readJson(p.transcript, TranscriptSchema).catch(() => null);
+    if (existing?.words.some((w) => w.edited)) start = STAGES.indexOf('rewrite');
+  }
+  if (opts.confidenceThreshold !== undefined) {
+    const m = await readJson(p.meta, ProjectMetaSchema);
+    m.settings = { ...(m.settings ?? {}), confidenceThreshold: opts.confidenceThreshold };
+    await writeJson(p.meta, m);
+  }
+  // whatever the first stage produces replaces everything after it: stale output is never shown or reused
+  await invalidateFrom(root, STAGES[start]);
+  if (STAGES[start] === 'transcribe') await rm(join(dirname(p.transcript), 'transcript.original.json'), { force: true });
   for (const stage of STAGES.slice(start)) {
     emit({ type: 'stage-start', stage });
     const t0 = Date.now();
@@ -69,19 +86,24 @@ export async function runPipeline(
       emit({ type: 'error', stage, message });
       throw new Error(`stage '${stage}' failed: ${message}`, { cause: e });
     }
-    ran.push(stage);
-    await recordStage(p.meta, stage);
-    emit({ type: 'stage-done', stage, ms: Date.now() - t0 });
-    if (stage === 'transcribe') {
-      // the transcript is always shown for review; `auto` skips it only when no word is in doubt
-      const transcript = await readJson(p.transcript, TranscriptSchema);
-      const unsure = unsureGroups(transcript, opts.confidenceThreshold ?? DEFAULT_UNSURE_THRESHOLD).length;
-      if (!opts.auto || unsure > 0) {
-        return stop({ stoppedForReview: true, reviewKind: 'transcript', ran, reviewPath: p.transcript });
+    try {
+      ran.push(stage);
+      await recordStage(p.meta, stage);
+      emit({ type: 'stage-done', stage, ms: Date.now() - t0 });
+      if (stage === 'transcribe') {
+        // the transcript is always shown for review; `auto` skips it only when no word is in doubt
+        const transcript = await readJson(p.transcript, TranscriptSchema);
+        const unsure = unsureGroups(transcript, opts.confidenceThreshold ?? DEFAULT_UNSURE_THRESHOLD).length;
+        if (!opts.auto || unsure > 0) {
+          return stop({ stoppedForReview: true, reviewKind: 'transcript', ran, reviewPath: p.transcript });
+        }
       }
-    }
-    if (stage === 'rewrite' && (await needsReview(root, !!opts.auto))) {
-      return stop({ stoppedForReview: true, reviewKind: 'script', ran, reviewPath: p.script });
+      if (stage === 'rewrite' && (await needsReview(root, !!opts.auto))) {
+        return stop({ stoppedForReview: true, reviewKind: 'script', ran, reviewPath: p.script });
+      }
+    } catch (e) {
+      emit({ type: 'error', stage, message: e instanceof Error ? e.message : String(e) });
+      throw e;
     }
   }
   emit({ type: 'done', ran });
