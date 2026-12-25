@@ -1,6 +1,7 @@
 import { projectPaths } from './project/paths';
 import { readJson, writeJson } from './project/store';
 import { ProjectMetaSchema, ScriptSchema, STAGE_NAMES, TranscriptSchema, type StageName } from './project/types';
+import { unsureGroups, DEFAULT_UNSURE_THRESHOLD } from './review/transcript';
 import { approveScript } from './stages/rewrite';
 
 export const STAGES: readonly StageName[] = STAGE_NAMES;
@@ -8,6 +9,8 @@ export type StageFns = Record<StageName, (root: string) => Promise<unknown>>;
 
 export interface PipelineResult {
   stoppedForReview: boolean;
+  /** Which review the run stopped for (set whenever `stoppedForReview` is true). */
+  reviewKind?: 'transcript' | 'script';
   ran: StageName[];
   reviewPath?: string;
 }
@@ -36,7 +39,7 @@ async function needsReview(root: string, auto: boolean): Promise<boolean> {
 
 export async function runPipeline(
   root: string,
-  opts: { from?: StageName; auto?: boolean },
+  opts: { from?: StageName; auto?: boolean; confidenceThreshold?: number },
   fns: StageFns,
 ): Promise<PipelineResult> {
   const p = projectPaths(root);
@@ -50,8 +53,14 @@ export async function runPipeline(
     }
     ran.push(stage);
     await recordStage(p.meta, stage);
+    if (stage === 'transcribe') {
+      // the transcript is always shown for review; `auto` skips it only when no word is in doubt
+      const transcript = await readJson(p.transcript, TranscriptSchema);
+      const unsure = unsureGroups(transcript, opts.confidenceThreshold ?? DEFAULT_UNSURE_THRESHOLD).length;
+      if (!opts.auto || unsure > 0) return { stoppedForReview: true, reviewKind: 'transcript', ran, reviewPath: p.transcript };
+    }
     if (stage === 'rewrite' && (await needsReview(root, !!opts.auto))) {
-      return { stoppedForReview: true, ran, reviewPath: p.script };
+      return { stoppedForReview: true, reviewKind: 'script', ran, reviewPath: p.script };
     }
   }
   return { stoppedForReview: false, ran };

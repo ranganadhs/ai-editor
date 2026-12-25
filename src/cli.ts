@@ -60,8 +60,15 @@ async function main(argv: string[]): Promise<number> {
         realStages((s) => console.log(`[${STAGES.indexOf(s) + 1}/${STAGES.length}] ${s}...`)),
       );
       if (result.stoppedForReview) {
-        console.log(`\nScript ready for review: ${result.reviewPath}`);
-        console.log(`Edit it if needed, then run:\n  ai-editor approve ${root} && ai-editor process ${root} --from voice`);
+        if (result.reviewKind === 'transcript') {
+          console.log(`\nTranscript ready for review: ${result.reviewPath}`);
+          console.log(`See what may be wrong:  ai-editor transcript "${root}"`);
+          console.log(`Fix a word everywhere:   ai-editor fix "${root}" <wrong> <right>`);
+          console.log(`Then continue:           ai-editor process "${root}" --from rewrite`);
+        } else {
+          console.log(`\nScript ready for review: ${result.reviewPath}`);
+          console.log(`Edit it if needed, then run:\n  ai-editor approve ${root} && ai-editor process ${root} --from voice`);
+        }
         return 0;
       }
       console.log(`\ndone. ran: ${result.ran.join(', ')}`);

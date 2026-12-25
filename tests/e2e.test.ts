@@ -73,10 +73,14 @@ describe.skipIf(!process.env.RUN_INTEGRATION)('end to end (ffmpeg + electron)', 
     const p = projectPaths(root);
 
     let result = await runPipeline(root, { auto: true }, realFns);
-    if (result.stoppedForReview) {
-      // a flagged or fallback beat needs a human; for the test, accept the draft and continue
-      await approveScript(root);
-      result = await runPipeline(root, { from: 'voice' }, realFns);
+    // a person would fix the transcript / script here; for the test, accept each draft and carry on
+    for (let guard = 0; result.stoppedForReview && guard < 4; guard++) {
+      if (result.reviewKind === 'transcript') {
+        result = await runPipeline(root, { from: 'rewrite', auto: true }, realFns);
+      } else {
+        await approveScript(root);
+        result = await runPipeline(root, { from: 'voice' }, realFns);
+      }
     }
     expect(result.stoppedForReview).toBe(false);
 
