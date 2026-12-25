@@ -24,30 +24,33 @@ describe.skipIf(!process.env.RUN_INTEGRATION)('end to end (ffmpeg + electron)', 
     const p = projectPaths(root);
     await writeFile(p.events, '');
 
-    await mkdir(p.voiceDir, { recursive: true });
-    for (const id of [0, 1]) {
-      const r = await runCommand('ffmpeg', [
-        '-y', '-f', 'lavfi', '-i', 'sine=frequency=330:duration=2:sample_rate=24000', '-ac', '1',
-        join(p.voiceDir, `${id}.wav`),
-      ]);
-      expect(r.code).toBe(0);
-    }
-    const script: Script = {
-      status: 'approved',
-      beats: [
-        { id: 0, text: 'First.', srcStart: 1000, srcEnd: 4000, source: 'llm', flags: [] },
-        { id: 1, text: 'Second.', srcStart: 9000, srcEnd: 12_000, source: 'llm', flags: [] },
-      ],
+    // the voice stage is stubbed with a function that lays down two sine-wave beats (the run clears old voice output first)
+    const fakeVoice = async () => {
+      await mkdir(p.voiceDir, { recursive: true });
+      for (const id of [0, 1]) {
+        const r = await runCommand('ffmpeg', [
+          '-y', '-f', 'lavfi', '-i', 'sine=frequency=330:duration=2:sample_rate=24000', '-ac', '1',
+          join(p.voiceDir, `${id}.wav`),
+        ]);
+        expect(r.code).toBe(0);
+      }
+      const script: Script = {
+        status: 'approved',
+        beats: [
+          { id: 0, text: 'First.', srcStart: 1000, srcEnd: 4000, source: 'llm', flags: [] },
+          { id: 1, text: 'Second.', srcStart: 9000, srcEnd: 12_000, source: 'llm', flags: [] },
+        ],
+      };
+      await writeJson(p.script, script);
+      await writeJson(p.voiceManifest, {
+        beats: [
+          { id: 0, file: '0.wav', durationMs: 2000 },
+          { id: 1, file: '1.wav', durationMs: 2000 },
+        ],
+      });
     };
-    await writeJson(p.script, script);
-    await writeJson(p.voiceManifest, {
-      beats: [
-        { id: 0, file: '0.wav', durationMs: 2000 },
-        { id: 1, file: '1.wav', durationMs: 2000 },
-      ],
-    });
     const noop = async () => {};
-    const fns: StageFns = { ...realFns, transcribe: noop, rewrite: noop, voice: noop };
+    const fns: StageFns = { ...realFns, transcribe: noop, rewrite: noop, voice: fakeVoice };
     const result = await runPipeline(root, { from: 'voice' as StageName }, fns);
     expect(result.stoppedForReview).toBe(false);
 
