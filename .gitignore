@@ -8,3 +8,4 @@ fixtures/generated/
 *.log
 .DS_Store
 design/
+docs/
