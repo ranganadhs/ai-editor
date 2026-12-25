@@ -138,3 +138,19 @@ export async function editTranscript(root: string, fn: (t: Transcript) => Transc
   await invalidateFrom(root, 'rewrite');
   return next;
 }
+
+/**
+ * "Fix this word everywhere": finds the first word that matches `wrong` (ignoring case and punctuation) and
+ * applies the correction to all of them. Returns how many words matched; with none, nothing is touched.
+ */
+export async function fixWord(root: string, wrong: string, right: string): Promise<number> {
+  const p = projectPaths(root);
+  const t = await readJson(p.transcript, TranscriptSchema);
+  const key = normalize(wrong);
+  if (!key) return 0;
+  const first = t.words.findIndex((w) => normalize(w.text) === key);
+  if (first < 0) return 0;
+  const count = t.words.filter((w) => normalize(w.text) === key).length;
+  await editTranscript(root, (cur) => applyWordEdit(cur, first, right, { similar: true }));
+  return count;
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { makeFixture } from '../scripts/make-fixture';
@@ -10,8 +10,10 @@ import { realStageFns } from '../src/engine/stages';
 import { runPipeline, type StageFns } from '../src/pipeline';
 import { projectPaths } from '../src/project/paths';
 import { readEvents, readJson, writeJson } from '../src/project/store';
-import { ScriptSchema, TimeMapSchema, ZoomPlanSchema, type Script, type StageName } from '../src/project/types';
+import { ScriptSchema, TimeMapSchema, TranscriptSchema, ZoomPlanSchema, type Script, type StageName } from '../src/project/types';
 import { approveScript } from '../src/stages/rewrite';
+import { fixWord } from '../src/review/transcript';
+import { setProjectSettings } from '../src/projects/settings';
 
 const realFns: StageFns = realStageFns;
 
@@ -91,4 +93,44 @@ describe.skipIf(!process.env.RUN_INTEGRATION)('end to end (ffmpeg + electron)', 
       expect(out).toBeLessThanOrEqual(seg.outEnd + 150);
     }
   }, 1_800_000);
+
+  it.skipIf(!process.env.RUN_MODELS)('review flow: pause, fix a word, rewrite, approve, finish, then change zoom strength and re-render only the tail', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dp-e2e-review-'));
+    await makeFixture(root);
+    const p = projectPaths(root);
+    const exists = (path: string) => access(path).then(() => true, () => false);
+
+    // 1. the default run stops for the transcript
+    let r = await runPipeline(root, {}, realFns);
+    expect(r).toMatchObject({ stoppedForReview: true, reviewKind: 'transcript' });
+
+    // 2. fix a word that really is in the transcript
+    const t = await readJson(p.transcript, TranscriptSchema);
+    const target = t.words.find((w) => /^[A-Za-z]{5,}/.test(w.text))!;
+    expect(await fixWord(root, target.text, 'tomorrow')).toBeGreaterThan(0);
+
+    // 3. the rewrite works from the fixed text and stops for the script
+    r = await runPipeline(root, { from: 'rewrite' }, realFns);
+    expect(r).toMatchObject({ stoppedForReview: true, reviewKind: 'script' });
+    const script = await readJson(p.script, ScriptSchema);
+    expect(script.beats.some((b) => (b.raw ?? '').toLowerCase().includes('tomorrow'))).toBe(true);
+
+    // 4. approve and finish
+    await approveScript(root);
+    r = await runPipeline(root, { from: 'voice' }, realFns);
+    expect(r.stoppedForReview).toBe(false);
+    expect((await probe(p.final)).videoCodec).toBe('h264');
+
+    // 5. zoom strength re-renders only zoom and render
+    const voiceStamp = (await stat(p.voiceManifest)).mtimeMs;
+    await setProjectSettings(root, { zoomStrength: 'punchy' });
+    expect(await exists(p.final)).toBe(false);
+    expect(await exists(p.voiceManifest)).toBe(true);
+    r = await runPipeline(root, { from: 'zoom' }, realFns);
+    expect(r.stoppedForReview).toBe(false);
+    expect(await exists(p.final)).toBe(true);
+    expect((await stat(p.voiceManifest)).mtimeMs).toBe(voiceStamp);
+    const plan = await readJson(p.zoomPlan, ZoomPlanSchema);
+    expect(Math.max(...plan.keyframes.map((k) => k.scale))).toBeGreaterThan(2.5);
+  }, 900_000);
 });

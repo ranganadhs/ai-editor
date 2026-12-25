@@ -7,6 +7,7 @@ import {
   applyWordEdit,
   DEFAULT_UNSURE_THRESHOLD,
   editTranscript,
+  fixWord,
   replaceLineText,
   saveTranscript,
   transcriptLines,
@@ -250,5 +251,43 @@ describe('editTranscript', () => {
     await runRewrite(root, chat, async () => {});
     expect(prompt).toContain('customer.');
     expect(prompt).not.toContain('costumer');
+  });
+});
+
+describe('fixWord', () => {
+  async function project() {
+    const root = await mkdtemp(join(tmpdir(), 'dp-fix-'));
+    const p = projectPaths(root);
+    const meta: ProjectMeta = {
+      version: 1,
+      viewport: { width: 1280, height: 720, dpr: 1 },
+      fps: 30,
+      srcDurationMs: 5000,
+      glossary: [],
+      stages: Object.fromEntries(STAGE_NAMES.map((s) => [s, { doneAt: 'x' }])),
+    };
+    await writeJson(p.meta, meta);
+    await writeJson(p.transcript, sample());
+    await writeJson(p.script, { status: 'approved', beats: [] });
+    return { root, p };
+  }
+
+  it('changes every similar word and reports how many', async () => {
+    const { root, p } = await project();
+    expect(await fixWord(root, 'costumer', 'customer')).toBe(3);
+    const words = JSON.parse(await readFile(p.transcript, 'utf8')).words.map((x: Word) => x.text);
+    expect(words).toEqual(['Today', 'I', 'add', 'a', 'customer.', 'um,', 'then', 'Customer', 'customer,', 'costume']);
+  });
+
+  it('matches ignoring case and punctuation', async () => {
+    const { root } = await project();
+    expect(await fixWord(root, 'COSTUMER.', 'customer')).toBe(3);
+  });
+
+  it('with no match returns 0 and touches nothing (no invalidation)', async () => {
+    const { root, p } = await project();
+    expect(await fixWord(root, 'nothinglikethis', 'x')).toBe(0);
+    await expect(access(p.script)).resolves.toBeUndefined();
+    await expect(access(join(root, 'work', 'transcript.original.json'))).rejects.toThrow();
   });
 });

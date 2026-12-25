@@ -7,11 +7,18 @@ import { runPipeline, STAGES } from './pipeline';
 import { STAGE_NAMES, type StageName } from './project/types';
 import { approveScript } from './stages/rewrite';
 import { recoverProject } from './recorder/recorder';
+import { listProjects } from './projects/index';
+import { formatTranscriptReview } from './review/format';
+import { getTranscriptReview } from './review/readModels';
+import { fixWord } from './review/transcript';
 
 const USAGE = `usage:
   ai-editor doctor
   ai-editor process <project> [--from <stage>] [--auto]
   ai-editor approve <project>
+  ai-editor transcript <project>            show what was heard and which words are in doubt
+  ai-editor fix <project> <wrong> <right>   correct a word everywhere in the transcript
+  ai-editor projects <folder>               list recordings and projects with their status
   ai-editor recover <project-folder>   rebuild a recording that was interrupted
 stages: ${STAGE_NAMES.join(', ')}`;
 
@@ -62,6 +69,32 @@ async function main(argv: string[]): Promise<number> {
       if (!rest[0]) return (console.error(USAGE), 2);
       await approveScript(rest[0]);
       console.log('script approved');
+      return 0;
+    }
+    case 'transcript': {
+      if (!rest[0]) return (console.error(USAGE), 2);
+      console.log(formatTranscriptReview(await getTranscriptReview(rest[0])));
+      return 0;
+    }
+    case 'fix': {
+      const [root, wrong, right] = rest;
+      if (!root || wrong === undefined || right === undefined) return (console.error(USAGE), 2);
+      const changed = await fixWord(root, wrong, right);
+      if (changed === 0) {
+        console.error(`no word like "${wrong}" in the transcript`);
+        return 1;
+      }
+      console.log(`changed ${changed} word(s): "${wrong}" -> "${right}". Continue with: ai-editor process "${root}" --from rewrite`);
+      return 0;
+    }
+    case 'projects': {
+      if (!rest[0]) return (console.error(USAGE), 2);
+      const list = await listProjects(rest[0]);
+      if (list.length === 0) console.log('no projects found');
+      for (const x of list) {
+        const d = x.srcDurationMs === null ? '--:--' : `${Math.floor(x.srcDurationMs / 60000)}:${String(Math.floor((x.srcDurationMs % 60000) / 1000)).padStart(2, '0')}`;
+        console.log(`${x.status.padEnd(18)} ${d.padEnd(6)} ${x.name}  (${x.root})`);
+      }
       return 0;
     }
     case 'recover': {
