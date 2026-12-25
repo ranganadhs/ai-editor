@@ -1,13 +1,10 @@
 // Electron entry used by the end-to-end tests: records a scripted scenario in a real window and prints the result.
 import { app, BaseWindow } from 'electron';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { AudioSource } from './audio';
 import { applyRecorderSwitches, BrowserSession, type Notice } from './browserSession';
 import { Recorder } from './recorder';
+import { ToneAudio } from './toneAudio';
 
 const arg = (name: string): string => {
   const i = process.argv.indexOf(name);
@@ -19,25 +16,6 @@ const out = arg('--out');
 const fixtures = arg('--fixtures');
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const log = (m: string) => process.env.HARNESS_DEBUG && console.error(`[harness ${Date.now() % 100000}] ${m}`);
-
-/** A stand-in microphone: a 3-second opus tone, so the pipeline has audio without a person speaking. */
-class ToneAudio implements AudioSource {
-  private cb: ((c: Buffer) => void) | null = null;
-  private readonly tone: Buffer;
-  constructor() {
-    const file = join(mkdtempSync(join(tmpdir(), 'dp-tone-')), 'tone.webm');
-    execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=3', '-c:a', 'libopus', file]);
-    this.tone = readFileSync(file);
-  }
-  onChunk(cb: (c: Buffer) => void): void {
-    this.cb = cb;
-  }
-  async start() {
-    setTimeout(() => this.cb?.(this.tone), 50);
-    return { startEpochMs: Date.now() };
-  }
-  async stop() {}
-}
 
 applyRecorderSwitches(app);
 app.dock?.hide();
