@@ -1,0 +1,246 @@
+import { ipcMain, type App, type BaseWindow, WebContentsView } from 'electron';
+import { RECORDER_DEFAULTS, type RecorderConfig } from './config';
+import type { RawPageEvent } from './eventLog';
+
+export interface FrameSource {
+  start(): Promise<void>;
+  stop(): Promise<void>;
+  onFrame(cb: (epochMs: number, jpeg: Buffer) => void): void;
+}
+
+export interface PageEventSource {
+  onEvent(cb: (e: RawPageEvent) => void): void;
+}
+
+export type Notice = {
+  kind: 'popup-redirected' | 'sso-blocked' | 'window-hidden';
+  message: string;
+};
+
+export const SSO_MESSAGE =
+  'Google sign-in does not work in embedded browsers. Use an email login, or sign in to the site another way.';
+
+/** Must run before the app is ready: without these a covered or unfocused window produces no frames (see the capture spike). */
+export function applyRecorderSwitches(app: App, config: RecorderConfig = RECORDER_DEFAULTS): void {
+  for (const sw of config.electronSwitches) app.commandLine.appendSwitch(sw);
+}
+
+type Rect = { x: number; y: number; width: number; height: number };
+
+export class BrowserSession implements FrameSource, PageEventSource {
+  readonly view: WebContentsView;
+  /** Display scale of the emulated viewport inside the view (synthetic input must be multiplied by it). */
+  readonly scale: number;
+  private frameCb: ((epochMs: number, jpeg: Buffer) => void) | null = null;
+  private eventCb: ((e: RawPageEvent) => void) | null = null;
+  private navCb: ((url: string, epochMs: number) => void) | null = null;
+  private noticeCb: ((n: Notice) => void) | null = null;
+  private screencasting = false;
+  private readonly offsetCache = new Map<string, { at: number; x: number; y: number }>();
+  private readonly onRecEvent: (e: Electron.IpcMainEvent, raw: RawPageEvent) => void;
+
+  constructor(
+    private readonly win: BaseWindow,
+    private readonly opts: { preloadPath: string; viewport: { width: number; height: number }; bounds: Rect; config?: RecorderConfig },
+  ) {
+    const config = opts.config ?? RECORDER_DEFAULTS;
+    this.view = new WebContentsView({
+      webPreferences: {
+        partition: config.partition,
+        preload: opts.preloadPath,
+        contextIsolation: true,
+        nodeIntegration: false,
+        nodeIntegrationInSubFrames: config.iframeStrategy === 'subframe-preload',
+        backgroundThrottling: false,
+      },
+    });
+    this.scale = Math.min(opts.bounds.width / opts.viewport.width, opts.bounds.height / opts.viewport.height);
+    win.contentView.addChildView(this.view);
+    this.view.setBounds(opts.bounds);
+
+    const wc = this.view.webContents;
+    wc.setBackgroundThrottling(false);
+    const ses = wc.session;
+    ses.setPermissionRequestHandler((_wc, _permission, cb) => cb(false));
+    ses.setPermissionCheckHandler(() => false);
+    wc.setWindowOpenHandler(({ url }) => {
+      this.noticeCb?.({ kind: 'popup-redirected', message: `A page tried to open a new window; opened here instead: ${url}` });
+      void wc.loadURL(url);
+      return { action: 'deny' };
+    });
+    const checkSso = (url: string) => {
+      try {
+        if (new URL(url).hostname === 'accounts.google.com') this.noticeCb?.({ kind: 'sso-blocked', message: SSO_MESSAGE });
+      } catch {
+        /* not a URL */
+      }
+    };
+    wc.on('will-navigate', (e: unknown, url?: string) => checkSso(url ?? (e as { url: string }).url));
+    wc.on('did-navigate', (_e, url) => {
+      checkSso(url);
+      this.navCb?.(url, Date.now());
+    });
+    wc.on('did-navigate-in-page', (_e, url, isMainFrame) => {
+      if (isMainFrame) this.navCb?.(url, Date.now());
+    });
+
+    this.onRecEvent = (e, raw) => {
+      if (e.sender === wc) void this.handleRaw(raw);
+    };
+    ipcMain.on('rec:event', this.onRecEvent);
+  }
+
+  onFrame(cb: (epochMs: number, jpeg: Buffer) => void): void {
+    this.frameCb = cb;
+  }
+  onEvent(cb: (e: RawPageEvent) => void): void {
+    this.eventCb = cb;
+  }
+  onNavigate(cb: (url: string, epochMs: number) => void): void {
+    this.navCb = cb;
+  }
+  onNotice(cb: (n: Notice) => void): void {
+    this.noticeCb = cb;
+  }
+
+  get webContents(): Electron.WebContents {
+    return this.view.webContents;
+  }
+
+  async loadURL(url: string): Promise<void> {
+    await this.view.webContents.loadURL(url);
+  }
+  goBack(): void {
+    this.view.webContents.navigationHistory.goBack();
+  }
+  goForward(): void {
+    this.view.webContents.navigationHistory.goForward();
+  }
+  reload(): void {
+    this.view.webContents.reload();
+  }
+
+  private send(method: string, params: Record<string, unknown> = {}): Promise<any> {
+    return this.view.webContents.debugger.sendCommand(method, params);
+  }
+
+  async start(): Promise<void> {
+    const dbg = this.view.webContents.debugger;
+    const config = this.opts.config ?? RECORDER_DEFAULTS;
+    if (!dbg.isAttached()) dbg.attach('1.3');
+    dbg.on('message', (_e, method, params) => {
+      if (method === 'Page.screencastFrame') {
+        // acknowledge first, or Chromium stops sending frames
+        void this.send('Page.screencastFrameAck', { sessionId: params.sessionId }).catch(() => {});
+        this.frameCb?.(params.metadata.timestamp * 1000, Buffer.from(params.data, 'base64'));
+      } else if (method === 'Page.screencastVisibilityChanged' && params.visible === false) {
+        this.noticeCb?.({ kind: 'window-hidden', message: 'Keep the AI Editor window visible while recording, or the video may miss moments.' });
+      }
+    });
+    await this.send('Page.enable');
+    const { width, height } = this.opts.viewport;
+    if (config.viewportStrategy === 'emulate-scale') {
+      await this.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false, scale: this.scale });
+    }
+    await this.send('Page.startScreencast', {
+      format: 'jpeg',
+      quality: config.jpegQuality,
+      maxWidth: width,
+      maxHeight: height,
+      everyNthFrame: config.screencastEveryNthFrame,
+    });
+    this.screencasting = true;
+    // a page that never changes sends no frames, so take one explicitly
+    await this.captureNow();
+  }
+
+  /** One frame on demand (the start of a recording, and the last state of the page). */
+  async captureNow(): Promise<void> {
+    const config = this.opts.config ?? RECORDER_DEFAULTS;
+    const shot = await this.send('Page.captureScreenshot', { format: 'jpeg', quality: config.jpegQuality });
+    this.frameCb?.(Date.now(), Buffer.from(shot.data, 'base64'));
+  }
+
+  async stop(): Promise<void> {
+    if (!this.screencasting) return;
+    this.screencasting = false;
+    try {
+      await this.captureNow();
+      await this.send('Page.stopScreencast');
+    } catch {
+      /* page already gone */
+    }
+  }
+
+  /** Turns a sub-frame event (frame-relative coordinates) into viewport coordinates. */
+  private async handleRaw(raw: RawPageEvent): Promise<void> {
+    const wc = this.view.webContents;
+    const topUrl = wc.getURL();
+    const inSubFrame = raw.frameUrl !== undefined && raw.frameUrl !== topUrl;
+    if (!inSubFrame) {
+      this.eventCb?.(raw);
+      return;
+    }
+    const needsPrecise = raw.type === 'click' || raw.type === 'type-start';
+    const off = await this.frameOffset(raw.frameUrl as string, needsPrecise);
+    if (!off) {
+      // could not find where the frame sits: keep the click, drop the box, point is approximate
+      if (raw.type === 'click') this.eventCb?.({ ...raw, box: null });
+      else if (raw.type === 'type-start') this.eventCb?.({ ...raw, box: null });
+      return;
+    }
+    const shifted = { ...raw } as Record<string, unknown>;
+    if ('x' in raw && 'y' in raw) {
+      shifted.x = (raw as { x: number }).x + off.x;
+      shifted.y = (raw as { y: number }).y + off.y;
+    }
+    const box = (raw as { box?: { x: number; y: number; w: number; h: number } | null }).box;
+    if (box) shifted.box = { ...box, x: box.x + off.x, y: box.y + off.y };
+    this.eventCb?.(shifted as RawPageEvent);
+  }
+
+  private async frameOffset(frameUrl: string, fresh: boolean): Promise<{ x: number; y: number } | null> {
+    const cached = this.offsetCache.get(frameUrl);
+    if (cached && (!fresh || Date.now() - cached.at < 300)) return cached;
+    try {
+      const { frameTree } = await this.send('Page.getFrameTree');
+      const found = findFrame(frameTree, frameUrl);
+      if (!found) return null;
+      await this.send('DOM.enable');
+      await this.send('DOM.getDocument', { depth: 0 });
+      const owner = await this.send('DOM.getFrameOwner', { frameId: found.frame.id });
+      const model = await this.send('DOM.getBoxModel', { backendNodeId: owner.backendNodeId });
+      const [x, y] = model.model.content as number[];
+      const off = { at: Date.now(), x, y };
+      this.offsetCache.set(frameUrl, off);
+      return off;
+    } catch {
+      return null;
+    }
+  }
+
+  dispose(): void {
+    ipcMain.off('rec:event', this.onRecEvent);
+    const wc = this.view.webContents;
+    try {
+      if (wc.debugger.isAttached()) wc.debugger.detach();
+    } catch {
+      /* ignore */
+    }
+    this.win.contentView.removeChildView(this.view);
+    if (!wc.isDestroyed()) wc.close();
+  }
+}
+
+interface FrameNode {
+  frame: { id: string; url: string };
+  childFrames?: FrameNode[];
+}
+function findFrame(node: FrameNode, url: string): FrameNode | null {
+  for (const child of node.childFrames ?? []) {
+    if (child.frame.url === url) return child;
+    const deeper = findFrame(child, url);
+    if (deeper) return deeper;
+  }
+  return null;
+}
