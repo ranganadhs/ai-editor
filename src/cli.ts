@@ -11,7 +11,7 @@ async function main(argv: string[]): Promise<number> {
       return checks.every((c) => c.ok) ? 0 : 1;
     }
     default:
-      console.error('usage: demo-polish doctor | process <project> | approve <project>');
+      console.error('usage: ai-editor doctor | process <project> | approve <project>');
       return command ? 2 : 0;
   }
 }

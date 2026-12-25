@@ -1,4 +1,4 @@
-# Demo Polish — Plan 1: Pipeline CLI Implementation Plan
+# AI Editor — Plan 1: Pipeline CLI Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -8,7 +8,7 @@
 
 **Tech Stack:** TypeScript (ESM, Node 20+), Vitest, zod, esbuild, Electron (render only), `ollama` npm client, whisper.cpp `whisper-cli`, Kokoro-ONNX via a Python helper, FFmpeg/ffprobe on PATH.
 
-**Spec:** `docs/superpowers/specs/2026-12-25-demo-polish-design.md`. Plans 2 (recorder), 3 (app UI) and 4 (polish, packaging) come after this one and are written once this one's results are known.
+**Spec:** `docs/superpowers/specs/2026-12-25-ai-editor-design.md`. Plans 2 (recorder), 3 (app UI) and 4 (polish, packaging) come after this one and are written once this one's results are known.
 
 ## Global Constraints
 
@@ -222,7 +222,7 @@ Rules: the LLM system prompt requires: keep meaning and order, remove fillers an
 
 **Interfaces:**
 - Consumes: `Script`, `GlossaryEntry`, `VoiceManifest`.
-- Produces: `applyPronunciation(text:string, glossary:GlossaryEntry[]): string` (replace each `term` that has a `spoken` value with it; whole-word, case-insensitive, longest term first); `wavDurationMs(buf:Buffer): number` (RIFF header: `dataSize / byteRate * 1000`); `runVoice(root:string): Promise<VoiceManifest>` (requires `script.status==='approved'`, otherwise throws "script not approved — run: demo-polish approve <project>"; writes `work/voice/<id>.wav` and `work/voice/manifest.json`).
+- Produces: `applyPronunciation(text:string, glossary:GlossaryEntry[]): string` (replace each `term` that has a `spoken` value with it; whole-word, case-insensitive, longest term first); `wavDurationMs(buf:Buffer): number` (RIFF header: `dataSize / byteRate * 1000`); `runVoice(root:string): Promise<VoiceManifest>` (requires `script.status==='approved'`, otherwise throws "script not approved — run: ai-editor approve <project>"; writes `work/voice/<id>.wav` and `work/voice/manifest.json`).
 
 Sidecar protocol: Python reads JSON lines `{id,text,out}` from stdin and for each writes a 16-bit mono wav and replies `{id,ok:true}` or `{id,ok:false,error}` as a JSON line; uses `kokoro_onnx.Kokoro(model, voices).create(text, voice=<voice>, speed=1.0, lang="en-us")` and `soundfile.write(out, samples, 24000)`. Model files `kokoro-v1.0.onnx` and `voices-v1.0.bin` go to `models/kokoro/` (URLs in the kokoro-onnx README). `requirements.txt`: `kokoro-onnx`, `soundfile`. Create the venv at `tools/tts/.venv` (`uv venv` or `python3 -m venv`).
 
@@ -258,9 +258,9 @@ Electron design (decisions): `npm run build:render` bundles with esbuild: `src/r
 
 **Interfaces:**
 - Consumes: every stage function above.
-- Produces: `STAGES: StageName[] = ['transcribe','rewrite','voice','retime','zoom','render']`; `StageFns = Record<StageName,(root:string)=>Promise<unknown>>`; `runPipeline(root:string, opts:{from?:StageName; auto?:boolean}, fns:StageFns): Promise<{stoppedForReview:boolean; ran:StageName[]}>`; `runRetime(root)` (reads script, voice manifest, events, meta → writes `work/timemap.json`); `runZoom(root)` (reads timemap and events, remaps events, writes `work/zoomplan.json`). CLI: `demo-polish doctor | process <project> [--from <stage>] [--auto] | approve <project>`.
+- Produces: `STAGES: StageName[] = ['transcribe','rewrite','voice','retime','zoom','render']`; `StageFns = Record<StageName,(root:string)=>Promise<unknown>>`; `runPipeline(root:string, opts:{from?:StageName; auto?:boolean}, fns:StageFns): Promise<{stoppedForReview:boolean; ran:StageName[]}>`; `runRetime(root)` (reads script, voice manifest, events, meta → writes `work/timemap.json`); `runZoom(root)` (reads timemap and events, remaps events, writes `work/zoomplan.json`). CLI: `ai-editor doctor | process <project> [--from <stage>] [--auto] | approve <project>`.
 
-Rules: stages run in order starting at `from` (default `transcribe`); each success records `meta.stages[name].doneAt`; after `rewrite`, unless `auto`, stop with `stoppedForReview:true` and print the path of `work/script.json` plus "edit it, then run: demo-polish approve <project> && demo-polish process <project> --from voice"; with `auto` the script is approved automatically except beats with `flags` or `source:'fallback'` — in that case also stop for review. A stage error stops the run and names the stage.
+Rules: stages run in order starting at `from` (default `transcribe`); each success records `meta.stages[name].doneAt`; after `rewrite`, unless `auto`, stop with `stoppedForReview:true` and print the path of `work/script.json` plus "edit it, then run: ai-editor approve <project> && ai-editor process <project> --from voice"; with `auto` the script is approved automatically except beats with `flags` or `source:'fallback'` — in that case also stop for review. A stage error stops the run and names the stage.
 
 - [ ] **Step 1: Write failing tests** (fake `StageFns` that record calls): `runs all stages in order with auto`; `stops after rewrite without auto and reports stoppedForReview`; `--from voice skips earlier stages`; `auto still stops when the script has a flagged beat`; `a throwing stage stops the run and the error message includes the stage name`; `stage success is recorded in project.json`. Gated e2e on the fixture with `--auto` and real tools: `final.mp4` exists, `h264`, audio present; **sync check**: for every click event whose source time falls inside a beat's source span, the zoom-in keyframe time (the click's output time) lies in `[beat.outStart-150, beat.outEnd+150]`; **no-events case**: removing all events from the fixture still renders and `zoomPlan.keyframes` is empty (Review Focus 1).
 - [ ] **Step 2: Run** `npx vitest run tests/pipeline.test.ts` — Expected: FAIL.

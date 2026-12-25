@@ -1,4 +1,4 @@
-# Demo Polish — Design (working name)
+# AI Editor — Design (working name)
 
 Date: 2026-12-25
 Status: draft, awaiting approval
@@ -8,7 +8,7 @@ Owner: Ranganadh
 
 Teams that ship a large product need many short demo videos. Today a person records a rough screen capture, and then a designer spends hours per video fixing the narration, generating audio, adding zooms and transitions, and exporting. For a big product this does not scale and it burns out the people doing it.
 
-Demo Polish is a desktop app. You record yourself demoing a **website** and talking naturally, hesitations and bad grammar included. The app turns that single recording into a finished demo clip with no editing work: clean English narration, smooth zoom-ins on what you clicked, and transitions between pages.
+AI Editor is a desktop app. You record yourself demoing a **website** and talking naturally, hesitations and bad grammar included. The app turns that single recording into a finished demo clip with no editing work: clean English narration, smooth zoom-ins on what you clicked, and transitions between pages.
 
 The goal is _record once, get a finished clip_. A tool that needs a designer to babysit every video only moves the problem.
 
@@ -48,7 +48,7 @@ Decided by the owner:
 - **Fully local**, no paid or third-party APIs (rules out ElevenLabs and similar).
 - **No subtitles.**
 - **Personal, generic tool**, not tied to any company product.
-- Lives under `~/Projects/personal/demo-polish`, pushed to the owner's personal GitHub account.
+- Lives under `~/Projects/personal/ai-editor`, pushed to the owner's personal GitHub account.
 - **Spoken input is English, mostly with an Indian accent.** Output narration is English. Telugu/Hindi mixed into sentences is not supported in v1. Accuracy on Indian-accented English is therefore the first selection criterion for the speech model, and the real-sample validation recordings must use the owner's actual accent.
 
 My calls (not yet confirmed by the owner, please check):
@@ -118,7 +118,7 @@ record -> transcribe -> rewrite script -> synthesize voice
 ### Interfaces
 
 - App UI: project list, **Record** screen (URL bar, viewport preset, mic selector, start/stop), **Review** screen (original vs cleaned script with edits, glossary, voice choice, "re-run stage"), **Export** screen.
-- CLI: `demo-polish process <project>` runs stages 2–7 headlessly. This is also how the pipeline is developed and tested before the recorder exists.
+- CLI: `ai-editor process <project>` runs stages 2–7 headlessly. This is also how the pipeline is developed and tested before the recorder exists.
 
 ## 8. Constraints
 
