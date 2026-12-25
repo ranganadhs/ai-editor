@@ -10,12 +10,22 @@ import { ProjectMetaSchema, type GlossaryEntry, type Transcript, type Word } fro
 interface WhisperSegment {
   offsets: { from: number; to: number };
   text: string;
+  tokens?: { text: string; p: number }[];
 }
 
 const NON_SPEECH = /^[\[(].*[\])]$/;
 const PUNCTUATION_ONLY = /^[^\p{L}\p{N}]+$/u;
 
-/** Parses whisper-cli `-oj` output produced with `-ml 1 -sow` (one word per segment). */
+/**
+ * A word's confidence is the lowest probability among its letter/digit tokens. Punctuation tokens carry their own
+ * (often low) scores and special tokens like [_BEG_] are not speech, so neither counts.
+ */
+export function wordConfidence(tokens: { text: string; p: number }[]): number | undefined {
+  const scores = tokens.filter((t) => /[\p{L}\p{N}]/u.test(t.text) && !t.text.trim().startsWith('[_')).map((t) => t.p);
+  return scores.length ? Math.min(...scores) : undefined;
+}
+
+/** Parses whisper-cli `-ojf` output produced with `-ml 1 -sow` (one word per segment). */
 export function parseWhisperJson(json: unknown): Word[] {
   const segments = ((json as { transcription?: WhisperSegment[] }).transcription ?? []) as WhisperSegment[];
   const words: Word[] = [];
@@ -28,7 +38,8 @@ export function parseWhisperJson(json: unknown): Word[] {
       prev.end = Math.max(prev.end, s.offsets.to);
       continue;
     }
-    words.push({ text, start: s.offsets.from, end: s.offsets.to });
+    const confidence = s.tokens ? wordConfidence(s.tokens) : undefined;
+    words.push({ text, start: s.offsets.from, end: s.offsets.to, ...(confidence !== undefined ? { confidence } : {}) });
   }
   return words;
 }
@@ -52,7 +63,7 @@ export async function runTranscribe(
 
   const model = resolve(cfg.whisperModel);
   const prompt = glossaryPrompt(meta.glossary);
-  const args = ['-m', model, '-f', p.audio16k, '-l', 'en', '-ml', '1', '-sow', '-oj', '-of', p.whisperOut];
+  const args = ['-m', model, '-f', p.audio16k, '-l', 'en', '-ml', '1', '-sow', '-ojf', '-of', p.whisperOut];
   if (prompt) args.push('--prompt', prompt);
   if (!existsSync(model)) {
     throw new Error(`whisper model missing at ${model}; run: bash ${FETCH_MODELS} whisper`);
