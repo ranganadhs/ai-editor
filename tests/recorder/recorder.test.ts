@@ -154,7 +154,7 @@ describe.skipIf(!process.env.RUN_INTEGRATION)('Recorder (integration, real ffmpe
     const { meta } = await r.recorder.stop();
 
     expect(await readJson(join(root, 'project.json'), ProjectMetaSchema)).toEqual(meta);
-    expect(meta).toMatchObject({ version: 1, fps: 30, viewport: { width: 640, height: 360, dpr: 1 }, glossary: [{ term: 'Acme Dashboard' }], stages: {} });
+    expect(meta).toMatchObject({ version: 1, name: 'Add a customer', fps: 30, viewport: { width: 640, height: 360, dpr: 1 }, glossary: [{ term: 'Acme Dashboard' }], stages: {} });
     const events = await readEvents(join(root, 'raw', 'events.jsonl'));
     expect(events.map((e) => e.t)).toEqual([1000, 1300]);
     const video = await probe(join(root, 'raw', 'video.mp4'));
