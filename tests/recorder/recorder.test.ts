@@ -1,0 +1,173 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import { mkdtemp, readdir, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { AudioSource } from '../../src/recorder/audio';
+import type { FrameSource, PageEventSource } from '../../src/recorder/browserSession';
+import type { RawPageEvent } from '../../src/recorder/eventLog';
+import { Recorder, recoverProject, type NavigationSource } from '../../src/recorder/recorder';
+import { runCommand } from '../../src/lib/exec';
+import { probe } from '../../src/lib/ffmpeg';
+import { readEvents, readJson } from '../../src/project/store';
+import { ProjectMetaSchema } from '../../src/project/types';
+
+const START = 1_800_000_000_000;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+class FakeFrames implements FrameSource {
+  cb: ((e: number, j: Buffer) => void) | null = null;
+  async start() {}
+  async stop() {}
+  onFrame(cb: (e: number, j: Buffer) => void) {
+    this.cb = cb;
+  }
+  emit(epochMs: number, jpeg: Buffer) {
+    this.cb?.(epochMs, jpeg);
+  }
+}
+class FakeEvents implements PageEventSource, NavigationSource {
+  cb: ((e: RawPageEvent) => void) | null = null;
+  nav: ((url: string, epochMs: number) => void) | null = null;
+  onEvent(cb: (e: RawPageEvent) => void) {
+    this.cb = cb;
+  }
+  onNavigate(cb: (url: string, epochMs: number) => void) {
+    this.nav = cb;
+  }
+  emit(e: RawPageEvent) {
+    this.cb?.(e);
+  }
+}
+class FakeAudio implements AudioSource {
+  chunkCb: ((c: Buffer) => void) | null = null;
+  constructor(public startEpochMs: number) {}
+  async start() {
+    return { startEpochMs: this.startEpochMs };
+  }
+  async stop() {}
+  onChunk(cb: (c: Buffer) => void) {
+    this.chunkCb = cb;
+  }
+  emit(c: Buffer) {
+    this.chunkCb?.(c);
+  }
+}
+
+const click = (epochMs: number): RawPageEvent => ({
+  epochMs,
+  type: 'click',
+  x: 10,
+  y: 20,
+  box: { x: 1, y: 2, w: 30, h: 40 },
+  selector: 'button#go',
+  text: 'Go',
+});
+
+async function rig(opts: { micOk?: boolean; micStartOffset?: number } = {}) {
+  const baseDir = await mkdtemp(join(tmpdir(), 'dp-rec-'));
+  let nowMs = START;
+  const frames = new FakeFrames();
+  const events = new FakeEvents();
+  const audio = new FakeAudio(START + (opts.micStartOffset ?? 200));
+  const recorder = new Recorder({
+    baseDir,
+    frames,
+    events,
+    nav: events,
+    audio,
+    micAccess: async () => (opts.micOk === false ? { ok: false, message: 'Mic is off. Open System Settings → Privacy & Security → Microphone.' } : { ok: true }),
+    now: () => nowMs,
+    config: { viewport: { width: 640, height: 360 }, flushIntervalMs: 20 },
+  });
+  return { baseDir, recorder, frames, events, audio, setNow: (n: number) => (nowMs = n) };
+}
+
+describe('Recorder (no media)', () => {
+  it('status counts clicks, typing sessions and navigations while running', async () => {
+    const r = await rig();
+    expect(r.recorder.status.running).toBe(false);
+    await r.recorder.start({ name: 'Demo' });
+    r.events.emit(click(START + 500));
+    r.events.emit(click(START + 900));
+    r.events.emit({ epochMs: START + 1000, type: 'type-start', box: null, selector: 'input' });
+    r.events.nav?.('https://example.test/b', START + 1500);
+    r.setNow(START + 2000);
+    expect(r.recorder.status).toEqual({ running: true, elapsedMs: 2000, counts: { clicks: 2, typing: 1, pages: 1 } });
+    await r.recorder.abort();
+  });
+
+  it('start is refused with the mic message when access is not granted, and no folder is created', async () => {
+    const r = await rig({ micOk: false });
+    await expect(r.recorder.start({ name: 'Demo' })).rejects.toThrow(/System Settings.*Privacy & Security/s);
+    expect(await readdir(r.baseDir)).toEqual([]);
+    expect(r.recorder.status.running).toBe(false);
+  });
+
+  it('stop without start throws a clear error', async () => {
+    const r = await rig();
+    await expect(r.recorder.stop()).rejects.toThrow(/not recording/i);
+  });
+
+  it('recoverProject on a folder with no frames names the folder', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'dp-nothing-'));
+    await expect(recoverProject(dir)).rejects.toThrow(`nothing to recover in ${dir}: no frames were saved`);
+  });
+});
+
+describe.skipIf(!process.env.RUN_INTEGRATION)('Recorder (integration, real ffmpeg)', () => {
+  let jpegs: Buffer[] = [];
+  let webm: Buffer;
+  beforeAll(async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'dp-rec-media-'));
+    for (const c of ['red', 'green', 'blue']) {
+      await runCommand('ffmpeg', ['-y', '-f', 'lavfi', '-i', `color=c=${c}:s=640x360`, '-frames:v', '1', join(dir, `${c}.jpg`)]);
+      jpegs.push(await readFile(join(dir, `${c}.jpg`)));
+    }
+    await runCommand('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2.5', '-c:a', 'libopus', join(dir, 'a.webm')]);
+    webm = await readFile(join(dir, 'a.webm'));
+  }, 60_000);
+
+  it('a full start/stop run yields a project that passes the schemas and probes correctly', async () => {
+    const r = await rig({ micStartOffset: 300 });
+    const { root } = await r.recorder.start({ name: 'Add a customer', glossary: [{ term: 'Acme Dashboard' }] });
+    r.frames.emit(START + 100, jpegs[0]);
+    r.frames.emit(START + 1200, jpegs[1]);
+    r.events.emit({ epochMs: START + 1000, type: 'navigate', url: '/a' });
+    r.events.emit(click(START + 1300));
+    r.audio.emit(webm);
+    r.setNow(START + 3000);
+    const { meta } = await r.recorder.stop();
+
+    expect(await readJson(join(root, 'project.json'), ProjectMetaSchema)).toEqual(meta);
+    expect(meta).toMatchObject({ version: 1, fps: 30, viewport: { width: 640, height: 360, dpr: 1 }, glossary: [{ term: 'Acme Dashboard' }], stages: {} });
+    const events = await readEvents(join(root, 'raw', 'events.jsonl'));
+    expect(events.map((e) => e.t)).toEqual([1000, 1300]);
+    const video = await probe(join(root, 'raw', 'video.mp4'));
+    expect(video).toMatchObject({ width: 640, height: 360, videoCodec: 'h264' });
+    expect(Math.abs(video.durationMs - 3000)).toBeLessThanOrEqual(100);
+    expect(Math.abs(meta.srcDurationMs - video.durationMs)).toBeLessThanOrEqual(100);
+    const mic = await probe(join(root, 'raw', 'mic.wav'));
+    expect(mic).toMatchObject({ audioSampleRate: 16000, audioChannels: 1 });
+    expect(Math.abs(mic.durationMs - 2800)).toBeLessThanOrEqual(200); // 2.5 s of audio padded by the 300 ms start offset
+  }, 90_000);
+
+  it('abort then recoverProject rebuilds a valid project from the partial files', async () => {
+    const r = await rig({ micStartOffset: 100 });
+    const { root } = await r.recorder.start({ name: 'Crashy' });
+    r.frames.emit(START + 50, jpegs[0]);
+    r.frames.emit(START + 1500, jpegs[2]);
+    r.events.emit(click(START + 1600));
+    r.audio.emit(webm);
+    await sleep(120); // let the incremental writers flush, as they would before a crash
+    await r.recorder.abort();
+    await expect(readFile(join(root, 'project.json'))).rejects.toThrow();
+
+    const { meta } = await recoverProject(root);
+    expect(await readJson(join(root, 'project.json'), ProjectMetaSchema)).toEqual(meta);
+    expect(meta.viewport).toMatchObject({ width: 640, height: 360 });
+    const video = await probe(join(root, 'raw', 'video.mp4'));
+    expect(video.durationMs).toBeGreaterThanOrEqual(2400); // last frame 1500 + 1000 tail, within tolerance
+    expect(await readEvents(join(root, 'raw', 'events.jsonl'))).toHaveLength(1);
+    expect((await probe(join(root, 'raw', 'mic.wav'))).hasAudio).toBe(true);
+  }, 90_000);
+});
