@@ -1,0 +1,9 @@
+.superpowers/
+node_modules
+dist
+models/
+tools/tts/.venv
+notes/
+fixtures/generated/
+*.log
+.DS_Store
