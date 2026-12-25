@@ -1,0 +1,68 @@
+import { existsSync } from 'node:fs';
+import { mkdir, readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { DEFAULTS, type Config } from '../config';
+import { runCommand } from '../lib/exec';
+import { projectPaths } from '../project/paths';
+import { readJson, writeJson } from '../project/store';
+import { ProjectMetaSchema, type GlossaryEntry, type Transcript, type Word } from '../project/types';
+
+interface WhisperSegment {
+  offsets: { from: number; to: number };
+  text: string;
+}
+
+const NON_SPEECH = /^[\[(].*[\])]$/;
+const PUNCTUATION_ONLY = /^[^\p{L}\p{N}]+$/u;
+
+/** Parses whisper-cli `-oj` output produced with `-ml 1 -sow` (one word per segment). */
+export function parseWhisperJson(json: unknown): Word[] {
+  const segments = ((json as { transcription?: WhisperSegment[] }).transcription ?? []) as WhisperSegment[];
+  const words: Word[] = [];
+  for (const s of segments) {
+    const text = s.text.trim();
+    if (!text || NON_SPEECH.test(text)) continue;
+    const prev = words[words.length - 1];
+    if (PUNCTUATION_ONLY.test(text) && prev) {
+      prev.text += text;
+      prev.end = Math.max(prev.end, s.offsets.to);
+      continue;
+    }
+    words.push({ text, start: s.offsets.from, end: s.offsets.to });
+  }
+  return words;
+}
+
+export function glossaryPrompt(glossary: GlossaryEntry[]): string {
+  return glossary.length ? `${glossary.map((g) => g.term).join(', ')}.` : '';
+}
+
+export async function runTranscribe(
+  root: string,
+  run: typeof runCommand = runCommand,
+  cfg: Config = DEFAULTS,
+): Promise<Transcript> {
+  const p = projectPaths(root);
+  const meta = await readJson(p.meta, ProjectMetaSchema);
+  await mkdir(resolve(p.audio16k, '..'), { recursive: true });
+
+  const prep = await run('ffmpeg', ['-y', '-i', p.mic, '-ar', '16000', '-ac', '1', p.audio16k]);
+  if (prep.code === 127) throw new Error('ffmpeg not found; install it with: brew install ffmpeg');
+  if (prep.code !== 0) throw new Error(`ffmpeg could not prepare ${p.mic}: ${prep.stderr.trim().split('\n').slice(-2).join(' ')}`);
+
+  const model = resolve(cfg.whisperModel);
+  const prompt = glossaryPrompt(meta.glossary);
+  const args = ['-m', model, '-f', p.audio16k, '-l', 'en', '-ml', '1', '-sow', '-oj', '-of', p.whisperOut];
+  if (prompt) args.push('--prompt', prompt);
+  if (!existsSync(model)) {
+    throw new Error(`whisper model missing at ${model}; run: bash scripts/fetch-models.sh whisper`);
+  }
+  const w = await run('whisper-cli', args);
+  if (w.code === 127) throw new Error('whisper-cli not found; install it with: brew install whisper-cpp');
+  if (w.code !== 0) throw new Error(`whisper-cli failed (${w.code}): ${w.stderr.trim().split('\n').slice(-3).join(' ')}`);
+
+  const words = parseWhisperJson(JSON.parse(await readFile(`${p.whisperOut}.json`, 'utf8')));
+  const transcript: Transcript = { words };
+  await writeJson(p.transcript, transcript);
+  return transcript;
+}
