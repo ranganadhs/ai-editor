@@ -1,0 +1,81 @@
+import { describe, expect, it } from 'vitest';
+import { frameState, totalFrames, type RenderJob } from '../../src/core/compositor';
+import { planZoom, zoomAt } from '../../src/core/zoomplan';
+import type { RecEvent, TimeMap, ZoomPlan } from '../../src/project/types';
+
+const viewport = { width: 1280, height: 720 };
+const identityMap: TimeMap = {
+  segments: [{ kind: 'gap', srcStart: 0, srcEnd: 10_000, outStart: 0, outEnd: 10_000, speed: 1, hold: 0 }],
+  totalOutMs: 10_000,
+};
+const job = (over: Partial<RenderJob> = {}): RenderJob => ({
+  viewport,
+  fps: 30,
+  totalOutMs: 10_000,
+  srcFrameCount: 300,
+  timeMap: identityMap,
+  zoomPlan: { keyframes: [], crossfades: [] },
+  events: [],
+  framesDir: '/tmp/frames',
+  ...over,
+});
+const move = (t: number, x: number, y: number): RecEvent => ({ t, type: 'move', x, y });
+const click = (t: number, x: number, y: number): RecEvent => ({
+  t,
+  type: 'click',
+  x,
+  y,
+  box: null,
+  selector: null,
+  text: null,
+});
+
+describe('frameState', () => {
+  it('srcFrame follows outToSrc and clamps past the end', () => {
+    expect(frameState(job(), 30).srcFrame).toBe(30);
+    expect(frameState(job(), 400).srcFrame).toBe(299);
+  });
+
+  it('cursor is null before the first move and interpolates halfway between two moves', () => {
+    const j = job({ events: [move(1000, 0, 0), move(2000, 100, 200)] });
+    expect(frameState(j, 0).cursor).toBeNull();
+    expect(frameState(j, 45).cursor).toEqual({ x: 50, y: 100 });
+    expect(frameState(j, 120).cursor).toEqual({ x: 100, y: 200 });
+  });
+
+  it('ripple progress is 0.5 at 200 ms after a click and gone at 400 ms', () => {
+    const j = job({ events: [click(1000, 40, 50)] });
+    expect(frameState(j, 36).ripples).toEqual([{ x: 40, y: 50, progress: 0.5 }]);
+    expect(frameState(j, 42).ripples).toEqual([]);
+    expect(frameState(j, 20).ripples).toEqual([]);
+  });
+
+  it('crossfade alpha is 1 at the navigation frame, 0.5 halfway, and null after', () => {
+    const zoomPlan: ZoomPlan = { keyframes: [], crossfades: [{ t: 2000, durationMs: 200 }] };
+    const j = job({ zoomPlan });
+    expect(frameState(j, 60).fade).toEqual({ fromSrcFrame: 59, alpha: 1 });
+    expect(frameState(j, 63).fade?.alpha).toBeCloseTo(0.5, 6);
+    expect(frameState(j, 67).fade).toBeNull();
+    expect(frameState(j, 59).fade).toBeNull();
+  });
+
+  it('scale/cx/cy equal zoomAt at the frame time', () => {
+    const zoomPlan = planZoom(
+      [{ t: 5000, type: 'click', x: 0, y: 0, box: { x: 500, y: 300, w: 200, h: 40 }, selector: null, text: null }],
+      viewport,
+    );
+    const j = job({ zoomPlan });
+    const s = frameState(j, 150);
+    const z = zoomAt(zoomPlan, 5000, viewport);
+    expect(s.scale).toBeCloseTo(z.scale, 9);
+    expect(s.cx).toBeCloseTo(z.cx, 9);
+    expect(s.cy).toBeCloseTo(z.cy, 9);
+    expect(s.scale).toBeGreaterThan(1);
+  });
+});
+
+describe('totalFrames', () => {
+  it('10 000 ms at 30 fps is 300 frames', () => {
+    expect(totalFrames(job())).toBe(300);
+  });
+});
