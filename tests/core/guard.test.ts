@@ -11,6 +11,9 @@ describe('findUnsupportedTerms', () => {
   it('ignores sentence-initial capitals', () => {
     expect(findUnsupportedTerms('Now we open settings. Then we save.', ['we open settings then we save'])).toEqual([]);
   });
+  it('does not flag contractions or the pronoun I', () => {
+    expect(findUnsupportedTerms("Today, I'll show you what we've built, and I think it's fine.", ['today i will show you what we have built and i think it is fine'])).toEqual([]);
+  });
   it('flags numbers that were not in the source', () => {
     expect(findUnsupportedTerms('Add 25 students', ['add students'])).toEqual(['25']);
   });

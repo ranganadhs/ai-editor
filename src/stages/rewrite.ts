@@ -70,7 +70,7 @@ const SYSTEM_PROMPT = [
   '- Keep the meaning and the order. Remove filler words, false starts and repetition. Fix grammar. Write natural spoken English.',
   '- Use the "screen" notes (what was clicked or opened) to make vague phrases like "this button" precise.',
   '- Never add features, names, numbers or claims that are not in the speech, the screen notes or the glossary.',
-  '- Return one entry per utterance with the same id. Use an empty string if an utterance has no real content.',
+  '- Return one entry per utterance with the same id. Keep each utterance\'s content in its own entry: never move or merge content between entries. Use an empty string if an utterance has no real content.',
   '- Reply with JSON only, matching the schema.',
 ].join('\n');
 
@@ -112,6 +112,12 @@ export async function rewriteScript(args: {
     result = parseLlm(await chat({ system: SYSTEM_PROMPT, user: user + hint, schema: RESPONSE_SCHEMA }), utterances);
   }
 
+  // the model may move words between neighbouring utterances, so check against everything said and clicked
+  const support = [
+    ...utterances.map((u) => u.text),
+    ...[...contexts.values()].flat(),
+    ...glossary.flatMap((g) => [g.term, g.spoken ?? '']),
+  ];
   const beats: Script['beats'] = [];
   for (const u of utterances) {
     const base = { id: u.id, srcStart: u.srcStart, srcEnd: u.srcEnd };
@@ -122,7 +128,6 @@ export async function rewriteScript(args: {
     }
     const text = result.get(u.id) ?? '';
     if (!text) continue;
-    const support = [u.text, ...(contexts.get(u.id) ?? []), ...glossary.flatMap((g) => [g.term, g.spoken ?? ''])];
     const unsupported = findUnsupportedTerms(text, support);
     beats.push({ ...base, text, source: 'llm', flags: unsupported.length ? [`unsupported: ${unsupported.join(', ')}`] : [] });
   }

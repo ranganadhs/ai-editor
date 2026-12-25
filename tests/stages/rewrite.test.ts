@@ -131,6 +131,14 @@ describe('rewriteScript', () => {
     expect(s.beats[1]).toMatchObject({ source: 'llm', flags: ['unsupported: Payroll'] });
   });
 
+  it('does not flag a term that was said in a different utterance', async () => {
+    const { chat } = scripted(
+      JSON.stringify({ beats: [{ id: 0, text: 'Today I will show how to add a student and click Save.' }, { id: 1, text: 'Done.' }] }),
+    );
+    const s = await rewriteScript({ utterances, events: [], glossary: [], chat });
+    expect(s.beats[0].flags).toEqual([]);
+  });
+
   it('includes the clicked button text from the event context in the user prompt', async () => {
     const { chat, calls } = scripted(good);
     await rewriteScript({ ...base, chat });

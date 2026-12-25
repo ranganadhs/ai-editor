@@ -38,8 +38,8 @@ export function findUnsupportedTerms(cleaned: string, support: string[]): string
       .split(/\s+/)
       .filter(Boolean)
       .forEach((token, index) => {
-        const core = token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '').replace(/'s$/i, '');
-        if (!core) return;
+        const core = token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '').replace(/['’](s|ll|re|ve|d|m|t)$/i, '');
+        if (!core || core === 'I') return;
         const candidate = (index > 0 && /^\p{Lu}/u.test(core)) || /\d/.test(core);
         if (!candidate) return;
         const parts = core.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
