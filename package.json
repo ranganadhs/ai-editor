@@ -11,12 +11,15 @@
     "cli": "tsx src/cli.ts",
     "typecheck": "tsc --noEmit",
     "fixture": "tsx scripts/make-fixture.ts fixtures/generated/acme-demo",
-    "build:render": "tsx scripts/build-render.ts"
+    "build:render": "tsx scripts/build-render.ts",
+    "build:recorder": "tsx scripts/build-recorder.ts",
+    "app": "tsx scripts/build-recorder.ts && electron dist/app/main.cjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "electron": "^45.8.2",
     "esbuild": "^0.28.2",
+    "jsdom": "^29.1.1",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"

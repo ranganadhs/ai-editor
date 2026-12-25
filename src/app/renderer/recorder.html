@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AI Editor — Recorder</title>
+<style>
+  :root { --bg:#090B10; --surface:#10131A; --surface2:#171B25; --border:#252B3A; --text:#EEF0F6; --muted:#6E778B; --accent:#7C5CFF; --rec:#FF4D5E; --ok:#34D399; --warn:#FBBF24; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px -apple-system, "Inter", sans-serif; height:100vh; overflow:hidden; }
+  #toolbar { position:fixed; left:0; top:0; right:320px; height:56px; display:flex; gap:8px; align-items:center; padding:0 14px; background:var(--surface); border-bottom:1px solid var(--border); }
+  #toolbar button { background:var(--surface2); border:1px solid var(--border); color:var(--text); border-radius:8px; width:34px; height:34px; cursor:pointer; }
+  #toolbar #go { width:auto; padding:0 14px; }
+  #url { flex:1; height:34px; border-radius:8px; border:1px solid var(--border); background:var(--bg); color:var(--text); padding:0 12px; }
+  #panel { position:fixed; right:0; top:0; bottom:0; width:320px; background:var(--surface); border-left:1px solid var(--border); padding:22px; display:flex; flex-direction:column; gap:16px; }
+  h1 { margin:0; font-size:18px; } .sub { margin:0; color:var(--muted); font-size:12px; }
+  label { display:flex; flex-direction:column; gap:6px; font-size:12px; color:var(--muted); }
+  #name { height:34px; border-radius:8px; border:1px solid var(--border); background:var(--bg); color:var(--text); padding:0 12px; }
+  #record { height:46px; border-radius:10px; border:0; background:var(--accent); color:#fff; font-weight:600; font-size:15px; cursor:pointer; }
+  #record.recording { background:var(--rec); }
+  #timer { font:600 40px ui-monospace, "JetBrains Mono", monospace; letter-spacing:1px; }
+  #counts { color:var(--muted); font-size:13px; }
+  #notice { color:var(--warn); font-size:13px; min-height:18px; }
+  #micnote { color:var(--muted); font-size:12px; }
+  #result { background:var(--surface2); border:1px solid var(--border); border-radius:10px; padding:14px; font-size:12px; display:flex; flex-direction:column; gap:8px; }
+  #result code { display:block; word-break:break-all; color:#B9A8FF; font-family:ui-monospace, monospace; font-size:11px; }
+  #result button { align-self:flex-start; background:var(--surface); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:6px 10px; cursor:pointer; }
+</style>
+</head>
+<body>
+  <div id="toolbar">
+    <button id="back" title="Back">←</button><button id="forward" title="Forward">→</button><button id="reload" title="Reload">⟳</button>
+    <input id="url" placeholder="https://your-site.example/page" spellcheck="false"><button id="go">Go</button>
+  </div>
+  <div id="panel">
+    <div><h1>AI Editor</h1><p class="sub">Developer recorder · replaced by the designed screens in Plan 3</p></div>
+    <label>Project name<input id="name" value="Demo recording"></label>
+    <button id="record">Record</button>
+    <div id="timer">00:00</div>
+    <div id="counts">0 clicks · 0 typing · 0 page changes</div>
+    <div id="notice"></div>
+    <div id="micnote">Your microphone is requested when you press Record. Keep this window visible while recording.</div>
+    <div id="result" hidden></div>
+  </div>
+  <script src="recorder-ui.js"></script>
+</body>
+</html>
