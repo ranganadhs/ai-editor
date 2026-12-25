@@ -9,7 +9,8 @@
   "scripts": {
     "test": "vitest run",
     "cli": "tsx src/cli.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "fixture": "tsx scripts/make-fixture.ts fixtures/generated/acme-demo"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

@@ -1,4 +1,5 @@
 .superpowers/
+docs/
 node_modules
 dist
 models/
