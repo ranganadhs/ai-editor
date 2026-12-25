@@ -2,7 +2,7 @@ import { Ollama } from 'ollama';
 import { z } from 'zod';
 import { zodToJsonSchema } from 'zod-to-json-schema';
 import { DEFAULTS } from '../config';
-import { basicClean, findUnsupportedTerms } from '../core/guard';
+import { basicClean, findUnsupportedTerms, negationCount } from '../core/guard';
 import { projectPaths } from '../project/paths';
 import { readEvents, readJson, writeJson } from '../project/store';
 import {
@@ -91,25 +91,37 @@ function parseLlm(raw: string, utterances: Utterance[]): Map<number, string> | n
   return new Map(parsed.data.beats.map((b) => [b.id, b.text.trim()]));
 }
 
+export const CHUNK_SIZE = 12;
+
 export async function rewriteScript(args: {
   utterances: Utterance[];
   events: RecEvent[];
   glossary: GlossaryEntry[];
   chat: ChatFn;
+  chunkSize?: number;
 }): Promise<Script> {
   const { utterances, events, glossary, chat } = args;
+  const chunkSize = args.chunkSize ?? CHUNK_SIZE;
   if (utterances.length === 0) return { status: 'draft', beats: [] };
 
   const contexts = new Map(utterances.map((u) => [u.id, eventContext(u, events)]));
-  const user = JSON.stringify({
-    glossary: glossary.map((g) => g.term),
-    utterances: utterances.map((u) => ({ id: u.id, speech: u.text, screen: contexts.get(u.id) })),
-  });
+  const llmText = new Map<number, string>();
+  const fallbackIds = new Set<number>();
 
-  let result: Map<number, string> | null = null;
-  for (let attempt = 0; attempt < 2 && !result; attempt++) {
-    const hint = attempt === 0 ? '' : '\nYour previous reply was not valid. Reply with JSON only, one entry per utterance id.';
-    result = parseLlm(await chat({ system: SYSTEM_PROMPT, user: user + hint, schema: RESPONSE_SCHEMA }), utterances);
+  // Long recordings go to the model in small chunks; a bad reply only costs its own chunk.
+  for (let i = 0; i < utterances.length; i += chunkSize) {
+    const slice = utterances.slice(i, i + chunkSize);
+    const user = JSON.stringify({
+      glossary: glossary.map((g) => g.term),
+      utterances: slice.map((u) => ({ id: u.id, speech: u.text, screen: contexts.get(u.id) })),
+    });
+    let result: Map<number, string> | null = null;
+    for (let attempt = 0; attempt < 2 && !result; attempt++) {
+      const hint = attempt === 0 ? '' : '\nYour previous reply was not valid. Reply with JSON only, one entry per utterance id.';
+      result = parseLlm(await chat({ system: SYSTEM_PROMPT, user: user + hint, schema: RESPONSE_SCHEMA }), slice);
+    }
+    if (result) result.forEach((text, id) => llmText.set(id, text));
+    else slice.forEach((u) => fallbackIds.add(u.id));
   }
 
   // the model may move words between neighbouring utterances, so check against everything said and clicked
@@ -119,19 +131,33 @@ export async function rewriteScript(args: {
     ...glossary.flatMap((g) => [g.term, g.spoken ?? '']),
   ];
   const beats: Script['beats'] = [];
+  const warnings: string[] = [];
+  let rawNegations = 0;
+  let cleanedNegations = 0;
   for (const u of utterances) {
-    const base = { id: u.id, srcStart: u.srcStart, srcEnd: u.srcEnd };
-    if (!result) {
+    const base = { id: u.id, srcStart: u.srcStart, srcEnd: u.srcEnd, raw: u.text };
+    if (fallbackIds.has(u.id)) {
       const text = basicClean(u.text);
       if (text) beats.push({ ...base, text, source: 'fallback', flags: [] });
       continue;
     }
-    const text = result.get(u.id) ?? '';
-    if (!text) continue;
+    const text = llmText.get(u.id) ?? '';
+    rawNegations += negationCount(u.text);
+    if (!text) {
+      const kept = basicClean(u.text);
+      if (kept.split(/\s+/).filter(Boolean).length >= 4) warnings.push(`dropped utterance ${u.id}: "${kept}"`);
+      continue;
+    }
+    cleanedNegations += negationCount(text);
     const unsupported = findUnsupportedTerms(text, support);
     beats.push({ ...base, text, source: 'llm', flags: unsupported.length ? [`unsupported: ${unsupported.join(', ')}`] : [] });
   }
-  return { status: 'draft', beats };
+  if (cleanedNegations < rawNegations) {
+    warnings.push(
+      `possible dropped negation: the speech has ${rawNegations} negation word(s) but the cleaned script has ${cleanedNegations}`,
+    );
+  }
+  return warnings.length ? { status: 'draft', beats, warnings } : { status: 'draft', beats };
 }
 
 export interface ChatClient {
@@ -161,7 +187,7 @@ export function ollamaChat(model: string, host: string, client?: ChatClient): Ch
         ],
         format: schema,
         stream: false,
-        options: { temperature: 0 },
+        options: { temperature: 0, num_ctx: 8192 },
       });
       return res.message.content;
     } catch (e) {

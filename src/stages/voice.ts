@@ -4,7 +4,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { DEFAULTS, type Config } from '../config';
+import { DEFAULTS, FETCH_MODELS, PKG_ROOT, type Config } from '../config';
 import { projectPaths } from '../project/paths';
 import { readJson, writeJson } from '../project/store';
 import { ProjectMetaSchema, ScriptSchema, type GlossaryEntry, type VoiceManifest } from '../project/types';
@@ -52,12 +52,12 @@ export async function runVoice(root: string, cfg: Config = DEFAULTS): Promise<Vo
   const model = resolve(cfg.ttsModelDir, 'kokoro-v1.0.onnx');
   const voices = resolve(cfg.ttsModelDir, 'voices-v1.0.bin');
   for (const f of [model, voices]) {
-    if (!existsSync(f)) throw new Error(`TTS model file missing at ${f}; run: bash scripts/fetch-models.sh kokoro`);
+    if (!existsSync(f)) throw new Error(`TTS model file missing at ${f}; run: bash ${FETCH_MODELS} kokoro`);
   }
   const python = resolve(cfg.ttsPython);
   if (!existsSync(python)) {
     throw new Error(
-      `TTS python not found at ${python}; run: uv venv tools/tts/.venv && uv pip install --python tools/tts/.venv/bin/python -r tools/tts/requirements.txt`,
+      `TTS python not found at ${python}; run: uv venv ${PKG_ROOT}tools/tts/.venv && uv pip install --python ${python} -r ${PKG_ROOT}tools/tts/requirements.txt`,
     );
   }
   await mkdir(p.voiceDir, { recursive: true });

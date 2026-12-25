@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { basicClean, findUnsupportedTerms } from '../../src/core/guard';
+import { basicClean, findUnsupportedTerms, negationCount } from '../../src/core/guard';
 
 describe('findUnsupportedTerms', () => {
   it('flags Payroll when the support text lacks it', () => {
@@ -28,5 +28,14 @@ describe('basicClean', () => {
   });
   it('keeps existing terminal punctuation', () => {
     expect(basicClean('is that right?')).toBe('Is that right?');
+  });
+});
+
+describe('negationCount', () => {
+  it('counts negation words and n\'t contractions', () => {
+    expect(negationCount("You cannot undo this, and don't do it without asking, not ever")).toBe(4);
+  });
+  it('is zero for plain text', () => {
+    expect(negationCount('You can undo this at any time.')).toBe(0);
   });
 });

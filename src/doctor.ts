@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Config } from './config';
+import { FETCH_MODELS, PKG_ROOT, type Config } from './config';
 import type { runCommand } from './lib/exec';
 
 export interface Check {
@@ -47,15 +47,16 @@ export async function checkTools(
 
   const file = (name: string, path: string, fix: string) =>
     checks.push({ name, ok: existsSync(path), fix: existsSync(path) ? '' : `missing ${path}; ${fix}` });
-  file('whisper model', cfg.whisperModel, 'run: bash scripts/fetch-models.sh whisper');
-  file('kokoro model', join(cfg.ttsModelDir, 'kokoro-v1.0.onnx'), 'run: bash scripts/fetch-models.sh kokoro');
-  file('kokoro voices', join(cfg.ttsModelDir, 'voices-v1.0.bin'), 'run: bash scripts/fetch-models.sh kokoro');
+  file('whisper model', cfg.whisperModel, `run: bash ${FETCH_MODELS} whisper`);
+  file('kokoro model', join(cfg.ttsModelDir, 'kokoro-v1.0.onnx'), `run: bash ${FETCH_MODELS} kokoro`);
+  file('kokoro voices', join(cfg.ttsModelDir, 'voices-v1.0.bin'), `run: bash ${FETCH_MODELS} kokoro`);
 
+  const ttsFix = `uv venv ${PKG_ROOT}tools/tts/.venv && uv pip install --python ${cfg.ttsPython} -r ${PKG_ROOT}tools/tts/requirements.txt`;
   await cmd(
     'tts python',
     cfg.ttsPython,
     ['-c', 'import kokoro_onnx'],
-    'uv venv tools/tts/.venv && uv pip install --python tools/tts/.venv/bin/python -r tools/tts/requirements.txt',
+    ttsFix,
   );
   return checks;
 }

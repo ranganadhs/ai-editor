@@ -91,6 +91,20 @@ describe('runPipeline', () => {
     expect(calls).toEqual(['transcribe', 'rewrite']);
   });
 
+  it('auto still stops when the script carries warnings (dropped content, lost negation)', async () => {
+    const { root, p } = await project();
+    const warned: Script = { ...cleanScript, warnings: ['dropped utterance 1: "delete the old invoice"'] };
+    const { fns } = fakes(p, warned);
+    expect((await runPipeline(root, { auto: true }, fns)).stoppedForReview).toBe(true);
+  });
+
+  it('auto still stops when the script has no beats but the transcript had words', async () => {
+    const { root, p } = await project();
+    await writeJson(p.transcript, { words: [{ text: 'hello', start: 0, end: 300 }] });
+    const { fns } = fakes(p, { status: 'draft', beats: [] });
+    expect((await runPipeline(root, { auto: true }, fns)).stoppedForReview).toBe(true);
+  });
+
   it('auto still stops when a beat came from the fallback', async () => {
     const { root, p } = await project();
     const fallback: Script = { status: 'draft', beats: [{ ...cleanScript.beats[0], source: 'fallback' }] };

@@ -92,6 +92,7 @@ describe('rewriteScript', () => {
       srcEnd: 5000,
       source: 'llm',
       flags: [],
+      raw: 'so um today I will show how to add a student',
     });
     expect(s.beats[1].flags).toEqual([]);
   });
@@ -232,7 +233,7 @@ describe('runRewrite / approveScript', () => {
     await mkdir(join(root, 'raw'), { recursive: true });
     await writeFile(p.events, '');
     const { chat } = scripted(JSON.stringify({ beats: [{ id: 0, text: 'Hello there.' }] }));
-    const draft = await runRewrite(root, chat);
+    const draft = await runRewrite(root, chat, async () => {});
     expect(draft.status).toBe('draft');
     expect((await readJson(p.script, ScriptSchema)).status).toBe('draft');
     await approveScript(root);
@@ -274,5 +275,79 @@ describe('runRewrite releases the model', () => {
     };
     await expect(runRewrite(root, chat, async () => void released++)).rejects.toThrow('boom');
     expect(released).toBe(1);
+  });
+});
+
+describe('rewriteScript with many utterances and risky output', () => {
+  const many = (n: number): Utterance[] =>
+    Array.from({ length: n }, (_, i) => ({ id: i, srcStart: i * 1000, srcEnd: i * 1000 + 800, text: `word${i} here` }));
+  const idsOf = (user: string): number[] => (JSON.parse(user.split('\n')[0]).utterances as { id: number }[]).map((u) => u.id);
+  const answerFor = (user: string) =>
+    JSON.stringify({ beats: idsOf(user).map((id) => ({ id, text: `Line ${id}.` })) });
+
+  it('sends at most 12 utterances per call and keeps every beat in order', async () => {
+    const sizes: number[] = [];
+    const chat: ChatFn = async ({ user }) => {
+      sizes.push(idsOf(user).length);
+      return answerFor(user);
+    };
+    const s = await rewriteScript({ utterances: many(30), events: [], glossary: [], chat });
+    expect(sizes).toEqual([12, 12, 6]);
+    expect(s.beats.map((b) => b.id)).toEqual(Array.from({ length: 30 }, (_, i) => i));
+    expect(s.beats.every((b) => b.source === 'llm')).toBe(true);
+  });
+
+  it('falls back only for the chunk that failed', async () => {
+    const chat: ChatFn = async ({ user }) => (idsOf(user).includes(0) ? 'bad' : answerFor(user));
+    const s = await rewriteScript({ utterances: many(30), events: [], glossary: [], chat });
+    expect(s.beats.filter((b) => b.source === 'fallback').map((b) => b.id)).toEqual(
+      Array.from({ length: 12 }, (_, i) => i),
+    );
+    expect(s.beats.filter((b) => b.source === 'llm')).toHaveLength(18);
+  });
+
+  it('keeps the original wording on every beat so a reviewer can compare', async () => {
+    const { chat } = scripted(good);
+    const s = await rewriteScript({ utterances, events, glossary: [], chat });
+    expect(s.beats.map((b) => b.raw)).toEqual(utterances.map((u) => u.text));
+  });
+
+  it('warns when the model drops an utterance that had real content', async () => {
+    const dropped: Utterance[] = [
+      { id: 0, srcStart: 0, srcEnd: 3000, text: 'now delete the old invoice from the list' },
+      { id: 1, srcStart: 4000, srcEnd: 5000, text: 'um uh' },
+    ];
+    const { chat } = scripted(JSON.stringify({ beats: [{ id: 0, text: '' }, { id: 1, text: '' }] }));
+    const s = await rewriteScript({ utterances: dropped, events: [], glossary: [], chat });
+    expect(s.beats).toEqual([]);
+    expect(s.warnings).toHaveLength(1);
+    expect(s.warnings![0]).toMatch(/dropped.*delete the old invoice/i);
+  });
+
+  it('warns when negations disappear from the cleaned text', async () => {
+    const risky: Utterance[] = [{ id: 0, srcStart: 0, srcEnd: 3000, text: 'you cannot undo this' }];
+    const { chat } = scripted(JSON.stringify({ beats: [{ id: 0, text: 'You can undo this at any time.' }] }));
+    const s = await rewriteScript({ utterances: risky, events: [], glossary: [], chat });
+    expect(s.warnings?.some((w) => /negation/i.test(w))).toBe(true);
+  });
+
+  it('has no warnings for a clean rewrite', async () => {
+    const { chat } = scripted(good);
+    const s = await rewriteScript({ utterances, events, glossary: [], chat });
+    expect(s.warnings ?? []).toEqual([]);
+  });
+});
+
+describe('ollamaChat options', () => {
+  it('sets an explicit context size so long prompts are not silently truncated', async () => {
+    let seen: any;
+    const chat = ollamaChat('m', 'h', {
+      chat: async (req: any) => {
+        seen = req;
+        return { message: { content: '{}' } };
+      },
+    });
+    await chat({ system: 's', user: 'u', schema: {} });
+    expect(seen.options).toEqual({ temperature: 0, num_ctx: 8192 });
   });
 });

@@ -64,7 +64,12 @@ export async function buildNarrationTrack(
   const placements: NarrationPlacement[] = [];
   for (const beat of args.manifest.beats) {
     const seg = args.timeMap.segments.find((s) => s.kind === 'beat' && s.beatId === beat.id);
-    if (seg) placements.push({ file: join(args.voiceDir, beat.file), outStartMs: seg.outStart });
+    if (!seg) {
+      throw new Error(
+        `voice beat ${beat.id} has no place in the time map; rebuild it with: ai-editor process <project> --from retime`,
+      );
+    }
+    placements.push({ file: join(args.voiceDir, beat.file), outStartMs: seg.outStart });
   }
   const { inputs, filter } = narrationFilter(placements, args.totalOutMs);
   await mkdir(dirname(args.outPath), { recursive: true });

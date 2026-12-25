@@ -32,6 +32,8 @@ interface Target {
   scale: number;
   cx: number;
   cy: number;
+  /** For typing: when the session ends, so the zoom is held that long. */
+  until?: number;
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
@@ -40,7 +42,7 @@ export function easeInOutCubic(p: number): number {
   return p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
 }
 
-function targetOf(ev: RecEvent, vp: Viewport, o: ZoomOptions): Target | null {
+function targetOf(ev: RecEvent, vp: Viewport, o: ZoomOptions, sorted: RecEvent[]): Target | null {
   let scale: number;
   let cx: number;
   let cy: number;
@@ -62,7 +64,17 @@ function targetOf(ev: RecEvent, vp: Viewport, o: ZoomOptions): Target | null {
   }
   const halfW = vp.width / (2 * scale);
   const halfH = vp.height / (2 * scale);
-  return { t: ev.t, scale, cx: clamp(cx, halfW, vp.width - halfW), cy: clamp(cy, halfH, vp.height - halfH) };
+  const target: Target = {
+    t: ev.t,
+    scale,
+    cx: clamp(cx, halfW, vp.width - halfW),
+    cy: clamp(cy, halfH, vp.height - halfH),
+  };
+  if (ev.type === 'type-start') {
+    const end = sorted.find((e) => e.type === 'type-end' && e.t >= ev.t);
+    if (end) target.until = end.t;
+  }
+  return target;
 }
 
 export function planZoom(events: RecEvent[], viewport: Viewport, opts: Partial<ZoomOptions> = {}): ZoomPlan {
@@ -72,10 +84,11 @@ export function planZoom(events: RecEvent[], viewport: Viewport, opts: Partial<Z
   const crossfades: ZoomPlan['crossfades'] = [];
   let group: Target[] = [];
 
-  const closeGroup = (limit: number) => {
+  const closeGroup = (limit: number, navT?: number) => {
     if (group.length === 0) return;
     const first = group[0];
     const last = group[group.length - 1];
+    const lastEnd = Math.max(...group.map((g) => g.until ?? g.t));
     keyframes.push({ t: first.t - o.leadMs, scale: 1, ...center });
     keyframes.push({ t: first.t, scale: first.scale, cx: first.cx, cy: first.cy });
     for (let i = 1; i < group.length; i++) {
@@ -85,8 +98,17 @@ export function planZoom(events: RecEvent[], viewport: Viewport, opts: Partial<Z
       if (panT > prev.t) keyframes.push({ t: panT, scale: prev.scale, cx: prev.cx, cy: prev.cy });
       keyframes.push({ ...cur });
     }
-    const closeT = Math.min(last.t + o.holdMs + o.outMs, limit);
-    const holdT = Math.max(last.t, closeT - o.outMs);
+    const naturalClose = lastEnd + o.holdMs + o.outMs;
+    let closeT: number;
+    let holdT: number;
+    if (navT !== undefined && navT < naturalClose) {
+      // a page change is coming: stay zoomed through it and pull back while the cross-fade plays
+      holdT = Math.max(last.t, navT);
+      closeT = holdT + o.crossfadeMs;
+    } else {
+      closeT = Math.min(naturalClose, limit);
+      holdT = Math.max(lastEnd, closeT - o.outMs);
+    }
     if (holdT > last.t) keyframes.push({ t: holdT, scale: last.scale, cx: last.cx, cy: last.cy });
     keyframes.push({ t: closeT, scale: 1, ...center });
     group = [];
@@ -95,14 +117,14 @@ export function planZoom(events: RecEvent[], viewport: Viewport, opts: Partial<Z
   const sorted = [...events].sort((a, b) => a.t - b.t);
   for (const ev of sorted) {
     if (ev.type === 'navigate') {
-      closeGroup(ev.t);
+      closeGroup(Infinity, ev.t);
       crossfades.push({ t: ev.t, durationMs: o.crossfadeMs });
       continue;
     }
-    const target = targetOf(ev, viewport, o);
+    const target = targetOf(ev, viewport, o, sorted);
     if (!target) continue;
     const prev = group[group.length - 1];
-    if (prev && target.t - prev.t <= o.mergeWindowMs) {
+    if (prev && target.t - (prev.until ?? prev.t) <= o.mergeWindowMs) {
       group.push(target);
     } else {
       closeGroup(target.t - o.leadMs);

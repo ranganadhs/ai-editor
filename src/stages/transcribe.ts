@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { DEFAULTS, type Config } from '../config';
+import { DEFAULTS, FETCH_MODELS, type Config } from '../config';
 import { runCommand } from '../lib/exec';
 import { projectPaths } from '../project/paths';
 import { readJson, writeJson } from '../project/store';
@@ -55,7 +55,7 @@ export async function runTranscribe(
   const args = ['-m', model, '-f', p.audio16k, '-l', 'en', '-ml', '1', '-sow', '-oj', '-of', p.whisperOut];
   if (prompt) args.push('--prompt', prompt);
   if (!existsSync(model)) {
-    throw new Error(`whisper model missing at ${model}; run: bash scripts/fetch-models.sh whisper`);
+    throw new Error(`whisper model missing at ${model}; run: bash ${FETCH_MODELS} whisper`);
   }
   const w = await run('whisper-cli', args);
   if (w.code === 127) throw new Error('whisper-cli not found; install it with: brew install whisper-cpp');

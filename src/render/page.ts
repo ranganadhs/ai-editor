@@ -1,4 +1,4 @@
-import { frameState, totalFrames, type FrameState, type RenderJob } from '../core/compositor';
+import { frameState, frameUrl, totalFrames, type FrameState, type RenderJob } from '../core/compositor';
 
 declare global {
   interface Window {
@@ -17,7 +17,7 @@ function loadFrame(job: RenderJob, index: number): Promise<HTMLImageElement> {
   let p = images.get(index);
   if (!p) {
     const img = new Image();
-    img.src = `file://${job.framesDir}/${String(index + 1).padStart(6, '0')}.jpg`;
+    img.src = frameUrl(job.framesDir, index);
     p = img.decode().then(() => img);
     images.set(index, p);
     // keep memory bounded: drop frames far behind the current one

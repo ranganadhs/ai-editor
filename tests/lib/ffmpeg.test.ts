@@ -69,6 +69,14 @@ describe('buildNarrationTrack', () => {
     expect(calls[0]).toEqual(expect.arrayContaining(['-f', 'lavfi', '-i', 'anullsrc=r=24000:cl=mono:d=3']));
   });
 
+  it('refuses a manifest beat that has no place in the time map', async () => {
+    const run = async () => ({ stdout: '', stderr: '', code: 0 });
+    const orphan: VoiceManifest = { beats: [{ id: 99, file: '99.wav', durationMs: 500 }] };
+    await expect(
+      buildNarrationTrack({ manifest: orphan, timeMap, totalOutMs: 3000, voiceDir: '/voice', outPath }, run),
+    ).rejects.toThrow(/beat 99.*--from retime/s);
+  });
+
   it('names ffmpeg and the fix when it is missing', async () => {
     const run = async () => ({ stdout: '', stderr: '', code: 127 });
     await expect(

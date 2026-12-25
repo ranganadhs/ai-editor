@@ -27,6 +27,18 @@ export function buildTimeMap(
   const o = { ...DEFAULT_TIMEMAP, ...opts };
   const drafts: SegmentDraft[] = [];
 
+  // Activity = anything but mouse movement, plus the whole span of an open typing session.
+  const activity = input.events.filter((e) => e.type !== 'move');
+  const hasAnyActivity = activity.length > 0;
+  const typingSpans: { from: number; to: number }[] = [];
+  for (const e of input.events) {
+    if (e.type !== 'type-start') continue;
+    const end = input.events.find((x) => x.type === 'type-end' && x.t >= e.t);
+    typingSpans.push({ from: e.t, to: end ? end.t : input.srcDurationMs });
+  }
+  const gapIsActive = (start: number, end: number) =>
+    activity.some((e) => e.t >= start && e.t < end) || typingSpans.some((s) => s.from < end && s.to > start);
+
   const addGap = (start: number, end: number) => {
     const g = end - start;
     if (g <= 0) return;
@@ -39,7 +51,7 @@ export function buildTimeMap(
     });
     if (g <= o.idleTrimThresholdMs) {
       drafts.push(gap(start, end, 1));
-    } else if (!input.events.some((e) => e.type !== 'move' && e.t >= start && e.t < end)) {
+    } else if (hasAnyActivity && !gapIsActive(start, end)) {
       drafts.push(gap(start, end, g / o.idleKeepMs));
     } else if (g <= o.gapRealtimeMs) {
       drafts.push(gap(start, end, 1));
@@ -52,9 +64,10 @@ export function buildTimeMap(
   let cursor = 0;
   const beats = [...input.beats].sort((a, b) => a.srcStart - b.srcStart);
   for (const beat of beats) {
-    const start = Math.max(beat.srcStart, cursor);
-    const end = Math.min(beat.srcEnd, input.srcDurationMs);
-    if (end <= start) continue;
+    // Never drop a beat: clamp it into the unused part of the recording. If nothing is left of its
+    // source span, it becomes a zero-length segment and its narration plays over a held frame.
+    const start = Math.min(Math.max(beat.srcStart, cursor), input.srcDurationMs);
+    const end = Math.min(Math.max(beat.srcEnd, start), input.srcDurationMs);
     addGap(cursor, start);
     const srcLen = end - start;
     const narration = input.narrationMs[beat.id];

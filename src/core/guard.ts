@@ -48,3 +48,10 @@ export function findUnsupportedTerms(cleaned: string, support: string[]): string
   }
   return found;
 }
+
+const NEGATIONS = /\b(?:not|no|never|cannot|without|none|nothing|nobody|neither|nor)\b|n['’]t\b/gi;
+
+/** Number of negation words; a drop between the speech and the cleaned text can flip the meaning. */
+export function negationCount(text: string): number {
+  return (text.match(NEGATIONS) ?? []).length;
+}

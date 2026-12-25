@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { buildRender } from '../../scripts/build-render';
+import { PKG_ROOT } from '../config';
 import type { RenderJob } from '../core/compositor';
 import { remapEvents } from '../core/timemap';
 import { buildNarrationTrack, extractFrames } from '../lib/ffmpeg';
@@ -53,8 +53,7 @@ export async function runRender(root: string): Promise<string> {
   };
   await writeJson(p.renderJob, job);
 
-  const bundleDir = resolve('dist', 'render');
-  if (!existsSync(resolve(bundleDir, 'main.cjs'))) await buildRender();
+  const bundleDir = await buildRender(PKG_ROOT); // fast, and means edits to src/render are never ignored
 
   const { mkdir } = await import('node:fs/promises');
   await mkdir(p.outDir, { recursive: true });
@@ -65,7 +64,13 @@ export async function runRender(root: string): Promise<string> {
   );
   let stderr = '';
   child.stderr.on('data', (d) => (stderr += d));
-  const code: number = await new Promise((res) => child.on('close', (c) => res(c ?? 1)));
+  const code: number = await new Promise((res) => {
+    child.on('error', (err) => {
+      stderr += `could not start electron: ${err.message}`;
+      res(127);
+    });
+    child.on('close', (c) => res(c ?? 1));
+  });
   if (code !== 0) {
     throw new Error(`render failed (exit ${code}): ${stderr.trim().split('\n').slice(-6).join(' | ')}`);
   }

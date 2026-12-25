@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { frameState, totalFrames, type RenderJob } from '../../src/core/compositor';
+import { frameState, frameUrl, totalFrames, type RenderJob } from '../../src/core/compositor';
 import { planZoom, zoomAt } from '../../src/core/zoomplan';
 import type { RecEvent, TimeMap, ZoomPlan } from '../../src/project/types';
 
@@ -77,5 +77,15 @@ describe('frameState', () => {
 describe('totalFrames', () => {
   it('10 000 ms at 30 fps is 300 frames', () => {
     expect(totalFrames(job())).toBe(300);
+  });
+});
+
+describe('frameUrl', () => {
+  it('encodes spaces, # ? and % so unusual project paths still load', () => {
+    expect(frameUrl('/tmp/demo #1/frames', 0)).toBe('file:///tmp/demo%20%231/frames/000001.jpg');
+    expect(frameUrl('/a/b?c%d', 41)).toBe('file:///a/b%3Fc%25d/000042.jpg');
+  });
+  it('leaves ordinary paths readable', () => {
+    expect(frameUrl('/Users/me/proj/work/frames', 9)).toBe('file:///Users/me/proj/work/frames/000010.jpg');
   });
 });

@@ -1,6 +1,6 @@
 import { projectPaths } from './project/paths';
 import { readJson, writeJson } from './project/store';
-import { ProjectMetaSchema, ScriptSchema, STAGE_NAMES, type StageName } from './project/types';
+import { ProjectMetaSchema, ScriptSchema, STAGE_NAMES, TranscriptSchema, type StageName } from './project/types';
 import { approveScript } from './stages/rewrite';
 
 export const STAGES: readonly StageName[] = STAGE_NAMES;
@@ -21,8 +21,15 @@ async function recordStage(metaPath: string, stage: StageName): Promise<void> {
 /** In auto mode a clean script is approved; any flagged or fallback beat still needs a human look. */
 async function needsReview(root: string, auto: boolean): Promise<boolean> {
   if (!auto) return true;
-  const script = await readJson(projectPaths(root).script, ScriptSchema);
+  const p = projectPaths(root);
+  const script = await readJson(p.script, ScriptSchema);
   if (script.beats.some((b) => b.flags.length > 0 || b.source === 'fallback')) return true;
+  if ((script.warnings ?? []).length > 0) return true;
+  if (script.beats.length === 0) {
+    // an empty script is only fine when nothing was said
+    const transcript = await readJson(p.transcript, TranscriptSchema).catch(() => ({ words: [] }));
+    if (transcript.words.length > 0) return true;
+  }
   await approveScript(root);
   return false;
 }

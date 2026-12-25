@@ -61,10 +61,14 @@ export type Beat = z.infer<typeof BeatSchema>;
 export const ScriptBeatSchema = BeatSchema.extend({
   source: z.enum(['llm', 'fallback']),
   flags: z.array(z.string()),
+  /** The original spoken wording of this beat, kept so a reviewer can compare it with `text`. */
+  raw: z.string().optional(),
 });
 export const ScriptSchema = z.object({
   status: z.enum(['draft', 'approved']),
   beats: z.array(ScriptBeatSchema),
+  /** Script-level problems that need a human look (dropped content, lost negations). */
+  warnings: z.array(z.string()).optional(),
 });
 export type Script = z.infer<typeof ScriptSchema>;
 

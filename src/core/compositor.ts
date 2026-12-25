@@ -26,6 +26,15 @@ export interface FrameState {
 
 export const RIPPLE_MS = 400;
 
+/** file:// URL of a source frame; each path segment is encoded so spaces, #, ? and % are safe. */
+export function frameUrl(framesDir: string, index: number): string {
+  const dir = framesDir
+    .split('/')
+    .map((segment) => encodeURIComponent(segment))
+    .join('/');
+  return `file://${dir}/${String(index + 1).padStart(6, '0')}.jpg`;
+}
+
 const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
 
 export function totalFrames(job: RenderJob): number {

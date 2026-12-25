@@ -3,7 +3,7 @@ import { copyFile, mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export async function buildRender(root = process.cwd()): Promise<string> {
+export async function buildRender(root: string): Promise<string> {
   const src = join(root, 'src', 'render');
   const out = resolve(root, 'dist', 'render');
   await mkdir(out, { recursive: true });
@@ -15,5 +15,5 @@ export async function buildRender(root = process.cwd()): Promise<string> {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  buildRender().then((out) => console.log(`render bundle written to ${out}`), (e) => { console.error(e); process.exit(1); });
+  buildRender(resolve(import.meta.dirname, '..')).then((out) => console.log(`render bundle written to ${out}`), (e) => { console.error(e); process.exit(1); });
 }

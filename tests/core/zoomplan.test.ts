@@ -58,15 +58,45 @@ describe('planZoom', () => {
     expect(scaleOneCount(plan.keyframes)).toBe(4);
   });
 
-  it('navigation cuts the group and adds a crossfade', () => {
+  it('a navigation shortly after a click holds the zoom through it and pulls back during the cross-fade', () => {
     const plan = planZoom(
       [click(5000, box(900, 500, 300, 60)), { t: 6000, type: 'navigate', url: '/next' }],
       vp,
     );
-    const last = plan.keyframes.at(-1)!;
-    expect(last.t).toBeLessThanOrEqual(6000);
-    expect(last.scale).toBe(1);
+    expect(plan.keyframes.map((k) => k.t)).toEqual([4600, 5000, 6000, 6250]);
+    expect(plan.keyframes[2].scale).toBeCloseTo(2.24, 6);
+    expect(plan.keyframes[3]).toEqual({ t: 6250, scale: 1, cx: 960, cy: 540 });
     expect(plan.crossfades).toEqual([{ t: 6000, durationMs: 250 }]);
+  });
+
+  it('click then navigate 80 ms later does not snap out', () => {
+    const plan = planZoom(
+      [click(5000, box(900, 500, 300, 60)), { t: 5080, type: 'navigate', url: '/next' }],
+      vp,
+    );
+    expect(plan.keyframes.map((k) => k.t)).toEqual([4600, 5000, 5080, 5330]);
+    expect(zoomAt(plan, 5080, vp).scale).toBeCloseTo(2.24, 6);
+  });
+
+  it('a navigation after the zoom has already ended only adds a crossfade', () => {
+    const plan = planZoom(
+      [click(5000, box(900, 500, 300, 60)), { t: 9000, type: 'navigate', url: '/next' }],
+      vp,
+    );
+    expect(plan.keyframes.map((k) => k.t)).toEqual([4600, 5000, 6500, 7000]);
+    expect(plan.crossfades).toEqual([{ t: 9000, durationMs: 250 }]);
+  });
+
+  it('typing holds the zoom until the typing ends', () => {
+    const plan = planZoom(
+      [
+        { t: 1000, type: 'type-start', box: box(800, 500, 480, 44), selector: null },
+        { t: 7000, type: 'type-end' },
+      ],
+      vp,
+    );
+    expect(plan.keyframes.map((k) => k.t)).toEqual([600, 1000, 8500, 9000]);
+    expect(zoomAt(plan, 4000, vp).scale).toBeCloseTo(1.4, 6);
   });
 
   it('keyframe times are strictly increasing', () => {

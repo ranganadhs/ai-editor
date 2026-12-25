@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain } from 'electron';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { readFileSync } from 'node:fs';
+import { readFileSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { RenderJob } from '../core/compositor';
 
@@ -14,6 +14,16 @@ const arg = (name: string): string => {
 const job: RenderJob = JSON.parse(readFileSync(arg('--job'), 'utf8'));
 const outFile = arg('--out');
 const audioFile = arg('--audio');
+// ffmpeg writes to a temp file; it replaces the real output only after it finished cleanly,
+// so a failed render never destroys the previous good video.
+const partialFile = `${outFile.replace(/\.mp4$/, '')}.partial.mp4`;
+const INITIAL_TIMEOUT_MS = 120_000;
+const FRAME_TIMEOUT_MS = 60_000;
+let watchdog: NodeJS.Timeout | undefined;
+const arm = (ms: number) => {
+  if (watchdog) clearTimeout(watchdog);
+  watchdog = setTimeout(() => fail(`render stalled: no progress for ${ms / 1000}s`), ms);
+};
 let ffmpeg: ChildProcess;
 let ffmpegStderr = '';
 let exited: Promise<number>;
@@ -28,7 +38,7 @@ function startFfmpeg() {
       '-map', '0:v', '-map', '1:a',
       '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '18',
       '-c:a', 'aac',
-      outFile,
+      partialFile,
     ],
     { stdio: ['pipe', 'ignore', 'pipe'] },
   );
@@ -44,6 +54,9 @@ function startFfmpeg() {
 }
 
 function fail(message: string, code = 1): never {
+  if (watchdog) clearTimeout(watchdog);
+  ffmpeg?.kill('SIGKILL');
+  rmSync(partialFile, { force: true });
   process.stderr.write(`${message}\n${ffmpegStderr.split('\n').slice(-6).join('\n')}\n`);
   app.exit(code);
   throw new Error(message);
@@ -66,12 +79,18 @@ app.whenReady().then(() => {
   ipcMain.handle('job:get', () => job);
   ipcMain.handle('frame:push', async (_e, bytes: ArrayBuffer) => {
     const stdin = ffmpeg.stdin!;
-    if (!stdin.write(Buffer.from(bytes))) await once(stdin, 'drain');
+    arm(FRAME_TIMEOUT_MS);
+    if (!stdin.write(Buffer.from(bytes))) {
+      const stopped = await Promise.race([once(stdin, 'drain').then(() => false), exited.then(() => true)]);
+      if (stopped) fail('ffmpeg stopped while frames were still being sent');
+    }
   });
   ipcMain.handle('done', async () => {
     ffmpeg.stdin!.end();
     const code = await exited;
     if (code !== 0) fail(`ffmpeg exited with code ${code}`, code);
+    if (watchdog) clearTimeout(watchdog);
+    renameSync(partialFile, outFile);
     app.exit(0);
   });
   ipcMain.handle('fail', (_e, message: string) => fail(`render page error: ${message}`));
@@ -79,5 +98,8 @@ app.whenReady().then(() => {
   void exited.then((code) => {
     if (code !== 0) fail(`ffmpeg stopped early (code ${code})`, code);
   });
+  win.webContents.on('render-process-gone', (_e, details) => fail(`render process gone: ${details.reason}`));
+  win.webContents.on('did-fail-load', (_e, _code, description) => fail(`render page failed to load: ${description}`));
+  arm(INITIAL_TIMEOUT_MS);
   win.loadFile(join(__dirname, 'page.html'));
 });
