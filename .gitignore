@@ -1,5 +1,4 @@
 .superpowers/
-docs/
 node_modules
 dist
 models/
@@ -8,3 +7,4 @@ notes/
 fixtures/generated/
 *.log
 .DS_Store
+design/
