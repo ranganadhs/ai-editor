@@ -7,6 +7,7 @@ import {
   eventContext,
   ollamaChat,
   parseUtterances,
+  releaseOllamaModel,
   rewriteScript,
   runRewrite,
   type ChatFn,
@@ -181,6 +182,31 @@ describe('ollamaChat', () => {
   });
 });
 
+describe('releaseOllamaModel', () => {
+  it('unloads the model by sending keep_alive 0', async () => {
+    let seen: any;
+    await releaseOllamaModel('qwen2.5:7b-instruct', 'http://h', {
+      chat: async () => ({ message: { content: '' } }),
+      generate: async (req: any) => {
+        seen = req;
+        return {};
+      },
+    });
+    expect(seen).toMatchObject({ model: 'qwen2.5:7b-instruct', keep_alive: 0 });
+  });
+
+  it('is best effort: a server that is not running is not an error', async () => {
+    await expect(
+      releaseOllamaModel('m', 'http://h', {
+        chat: async () => ({ message: { content: '' } }),
+        generate: async () => {
+          throw new Error('ECONNREFUSED');
+        },
+      }),
+    ).resolves.toBeUndefined();
+  });
+});
+
 describe('runRewrite / approveScript', () => {
   it('writes a draft script and approveScript flips it to approved', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dp-rewrite-'));
@@ -203,5 +229,42 @@ describe('runRewrite / approveScript', () => {
     expect((await readJson(p.script, ScriptSchema)).status).toBe('draft');
     await approveScript(root);
     expect((await readJson(p.script, ScriptSchema)).status).toBe('approved');
+  });
+});
+
+describe('runRewrite releases the model', () => {
+  async function tmpProject() {
+    const root = await mkdtemp(join(tmpdir(), 'dp-release-'));
+    const p = projectPaths(root);
+    await writeJson(p.meta, {
+      version: 1,
+      viewport: { width: 1280, height: 720, dpr: 1 },
+      fps: 30,
+      srcDurationMs: 5000,
+      glossary: [],
+      stages: {},
+    });
+    await writeJson(p.transcript, { words: [w('hello', 0, 400)] });
+    await mkdir(join(root, 'raw'), { recursive: true });
+    await writeFile(p.events, '');
+    return root;
+  }
+
+  it('calls release once after a successful rewrite', async () => {
+    const root = await tmpProject();
+    let released = 0;
+    const { chat } = scripted(JSON.stringify({ beats: [{ id: 0, text: 'Hello.' }] }));
+    await runRewrite(root, chat, async () => void released++);
+    expect(released).toBe(1);
+  });
+
+  it('calls release even when the model call fails', async () => {
+    const root = await tmpProject();
+    let released = 0;
+    const chat: ChatFn = async () => {
+      throw new Error('boom');
+    };
+    await expect(runRewrite(root, chat, async () => void released++)).rejects.toThrow('boom');
+    expect(released).toBe(1);
   });
 });

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { runCommand } from '../../src/lib/exec';
 import { applyPronunciation, runVoice, wavDurationMs } from '../../src/stages/voice';
 import { projectPaths } from '../../src/project/paths';
 import { readJson, writeJson } from '../../src/project/store';
@@ -90,5 +91,7 @@ describe('runVoice', () => {
     expect(manifest.beats).toHaveLength(1);
     expect(manifest.beats[0].durationMs).toBeGreaterThan(300);
     expect(await readJson(p.voiceManifest, VoiceManifestSchema)).toEqual(manifest);
+    // models only live while a job runs: no TTS sidecar may be left behind
+    expect((await runCommand('pgrep', ['-f', 'tools/tts/synth.py'])).code).toBe(1);
   }, 180_000);
 });

@@ -127,6 +127,8 @@ record -> transcribe -> rewrite script -> synthesize voice
 - Microphone permission is required (unavoidable). Screen Recording permission should not be required, because capture is from the app's own browser.
 - Licenses: every bundled model, engine and FFmpeg build must allow use in a personal, possibly later public, app. The builder verifies each before committing to it.
 - No paid or metered API anywhere in the pipeline.
+- **Models only live while a job runs.** Each stage loads its model when a job starts and releases it right after: the TTS helper process is killed, the Ollama model is unloaded (`keep_alive: 0`), whisper runs as a one-shot process, and nothing stays resident between jobs. (Added by the owner, 2026-12-25.)
+- **Models are never committed to git** (`models/` is git-ignored). The app downloads them on first use through an in-app model manager that shows what is being downloaded and how large it is. For now `scripts/fetch-models.sh` does the same from the command line. (Added by the owner, 2026-12-25.)
 
 ## 9. Quality and testing
 

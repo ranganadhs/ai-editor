@@ -131,6 +131,17 @@ export async function rewriteScript(args: {
 
 export interface ChatClient {
   chat(req: any): Promise<{ message: { content: string } }>;
+  generate?(req: any): Promise<unknown>;
+}
+
+/** Unloads the model from memory right away (Ollama keep_alive 0). Best effort. */
+export async function releaseOllamaModel(model: string, host: string, client?: ChatClient): Promise<void> {
+  try {
+    const c = client ?? new Ollama({ host });
+    await c.generate?.({ model, prompt: '', keep_alive: 0 });
+  } catch {
+    // nothing to release if the server is not running
+  }
 }
 
 export function ollamaChat(model: string, host: string, client?: ChatClient): ChatFn {
@@ -160,19 +171,24 @@ export function ollamaChat(model: string, host: string, client?: ChatClient): Ch
 export async function runRewrite(
   root: string,
   chat: ChatFn = ollamaChat(DEFAULTS.ollamaModel, DEFAULTS.ollamaHost),
+  release: () => Promise<void> = () => releaseOllamaModel(DEFAULTS.ollamaModel, DEFAULTS.ollamaHost),
 ): Promise<Script> {
   const p = projectPaths(root);
   const meta = await readJson(p.meta, ProjectMetaSchema);
   const transcript = await readJson(p.transcript, TranscriptSchema);
   const events = await readEvents(p.events);
-  const script = await rewriteScript({
-    utterances: parseUtterances(transcript.words),
-    events,
-    glossary: meta.glossary,
-    chat,
-  });
-  await writeJson(p.script, script);
-  return script;
+  try {
+    const script = await rewriteScript({
+      utterances: parseUtterances(transcript.words),
+      events,
+      glossary: meta.glossary,
+      chat,
+    });
+    await writeJson(p.script, script);
+    return script;
+  } finally {
+    await release(); // models only live while a job runs
+  }
 }
 
 export async function approveScript(root: string): Promise<void> {
