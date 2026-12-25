@@ -94,6 +94,15 @@ function parseLlm(raw: string, utterances: Utterance[]): Map<number, string> | n
   return new Map(parsed.data.beats.map((b) => [b.id, b.text.trim()]));
 }
 
+/** Everything said or clicked in the recording: terms in a narration line must be supported by one of these. */
+export function supportTexts(utterances: Utterance[], events: RecEvent[], glossary: GlossaryEntry[]): string[] {
+  return [
+    ...utterances.map((u) => u.text),
+    ...utterances.flatMap((u) => eventContext(u, events)),
+    ...glossary.flatMap((g) => [g.term, g.spoken ?? '']),
+  ];
+}
+
 export const CHUNK_SIZE = 12;
 
 export async function rewriteScript(args: {
@@ -130,13 +139,10 @@ export async function rewriteScript(args: {
   }
 
   // the model may move words between neighbouring utterances, so check against everything said and clicked
-  const support = [
-    ...utterances.map((u) => u.text),
-    ...[...contexts.values()].flat(),
-    ...glossary.flatMap((g) => [g.term, g.spoken ?? '']),
-  ];
+  const support = supportTexts(utterances, events, glossary);
   const beats: Script['beats'] = [];
   const warnings: string[] = [];
+  const dropped: NonNullable<Script['dropped']> = [];
   let rawNegations = 0;
   let cleanedNegations = 0;
   for (const u of utterances) {
@@ -150,7 +156,10 @@ export async function rewriteScript(args: {
     rawNegations += negationCount(u.text);
     if (!text) {
       const kept = basicClean(u.text);
-      if (kept.split(/\s+/).filter(Boolean).length >= 4) warnings.push(`dropped utterance ${u.id}: "${kept}"`);
+      if (kept.split(/\s+/).filter(Boolean).length >= 4) {
+        warnings.push(`dropped utterance ${u.id}: "${kept}"`);
+        dropped.push({ id: u.id, raw: u.text, srcStart: u.srcStart, srcEnd: u.srcEnd });
+      }
       continue;
     }
     cleanedNegations += negationCount(text);
@@ -162,7 +171,12 @@ export async function rewriteScript(args: {
       `possible dropped negation: the speech has ${rawNegations} negation word(s) but the cleaned script has ${cleanedNegations}`,
     );
   }
-  return warnings.length ? { status: 'draft', beats, warnings } : { status: 'draft', beats };
+  return {
+    status: 'draft',
+    beats,
+    ...(warnings.length ? { warnings } : {}),
+    ...(dropped.length ? { dropped } : {}),
+  };
 }
 
 export interface ChatClient {
