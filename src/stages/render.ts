@@ -1,0 +1,78 @@
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { buildRender } from '../../scripts/build-render';
+import { PKG_ROOT } from '../config';
+import type { RenderJob } from '../core/compositor';
+import { remapEvents } from '../core/timemap';
+import { buildNarrationTrack, extractFrames } from '../lib/ffmpeg';
+import { projectPaths } from '../project/paths';
+import { readEvents, readJson, writeJson } from '../project/store';
+import {
+  ProjectMetaSchema,
+  TimeMapSchema,
+  VoiceManifestSchema,
+  ZoomPlanSchema,
+} from '../project/types';
+
+function electronBinary(): string {
+  try {
+    return createRequire(import.meta.url)('electron') as unknown as string;
+  } catch {
+    throw new Error('electron is not installed; run: npm install');
+  }
+}
+
+export async function runRender(root: string): Promise<string> {
+  const p = projectPaths(root);
+  const meta = await readJson(p.meta, ProjectMetaSchema);
+  const timeMap = await readJson(p.timeMap, TimeMapSchema);
+  const zoomPlan = await readJson(p.zoomPlan, ZoomPlanSchema);
+  const manifest = await readJson(p.voiceManifest, VoiceManifestSchema);
+  const events = remapEvents(await readEvents(p.events), timeMap);
+
+  const srcFrameCount = await extractFrames(p.video, p.framesDir, meta.viewport, meta.fps);
+  if (srcFrameCount === 0) throw new Error(`no frames could be extracted from ${p.video}`);
+  await buildNarrationTrack({
+    manifest,
+    timeMap,
+    totalOutMs: timeMap.totalOutMs,
+    voiceDir: p.voiceDir,
+    outPath: p.narration,
+  });
+
+  const job: RenderJob = {
+    viewport: { width: meta.viewport.width, height: meta.viewport.height },
+    fps: meta.fps,
+    totalOutMs: timeMap.totalOutMs,
+    srcFrameCount,
+    timeMap,
+    zoomPlan,
+    events,
+    framesDir: p.framesDir,
+  };
+  await writeJson(p.renderJob, job);
+
+  const bundleDir = await buildRender(PKG_ROOT); // fast, and means edits to src/render are never ignored
+
+  const { mkdir } = await import('node:fs/promises');
+  await mkdir(p.outDir, { recursive: true });
+  const child = spawn(
+    electronBinary(),
+    [resolve(bundleDir, 'main.cjs'), '--job', p.renderJob, '--out', p.final, '--audio', p.narration],
+    { stdio: ['ignore', 'ignore', 'pipe'] },
+  );
+  let stderr = '';
+  child.stderr.on('data', (d) => (stderr += d));
+  const code: number = await new Promise((res) => {
+    child.on('error', (err) => {
+      stderr += `could not start electron: ${err.message}`;
+      res(127);
+    });
+    child.on('close', (c) => res(c ?? 1));
+  });
+  if (code !== 0) {
+    throw new Error(`render failed (exit ${code}): ${stderr.trim().split('\n').slice(-6).join(' | ')}`);
+  }
+  return p.final;
+}

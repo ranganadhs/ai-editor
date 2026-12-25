@@ -1,0 +1,175 @@
+import { describe, expect, it } from 'vitest';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { runPipeline, STAGES, type StageFns } from '../src/pipeline';
+import { runRetime } from '../src/stages/retime';
+import { runZoom } from '../src/stages/zoom';
+import { projectPaths } from '../src/project/paths';
+import { readJson, writeJson } from '../src/project/store';
+import {
+  ProjectMetaSchema,
+  ScriptSchema,
+  TimeMapSchema,
+  ZoomPlanSchema,
+  type ProjectMeta,
+  type Script,
+} from '../src/project/types';
+
+const meta: ProjectMeta = {
+  version: 1,
+  viewport: { width: 1280, height: 720, dpr: 1 },
+  fps: 30,
+  srcDurationMs: 12_000,
+  glossary: [],
+  stages: {},
+};
+
+async function project() {
+  const root = await mkdtemp(join(tmpdir(), 'dp-pipe-'));
+  const p = projectPaths(root);
+  await writeJson(p.meta, meta);
+  return { root, p };
+}
+
+function fakes(p: ReturnType<typeof projectPaths>, script: Script, failAt?: string) {
+  const calls: string[] = [];
+  const fns = Object.fromEntries(
+    STAGES.map((name) => [
+      name,
+      async () => {
+        calls.push(name);
+        if (name === failAt) throw new Error('boom');
+        if (name === 'rewrite') await writeJson(p.script, script);
+      },
+    ]),
+  ) as unknown as StageFns;
+  return { fns, calls };
+}
+
+const cleanScript: Script = {
+  status: 'draft',
+  beats: [{ id: 0, text: 'Hello.', srcStart: 0, srcEnd: 1000, source: 'llm', flags: [] }],
+};
+
+describe('runPipeline', () => {
+  it('runs all stages in order with auto and approves a clean script', async () => {
+    const { root, p } = await project();
+    const { fns, calls } = fakes(p, cleanScript);
+    const r = await runPipeline(root, { auto: true }, fns);
+    expect(calls).toEqual([...STAGES]);
+    expect(r).toMatchObject({ stoppedForReview: false, ran: [...STAGES] });
+    expect((await readJson(p.script, ScriptSchema)).status).toBe('approved');
+  });
+
+  it('stops after rewrite without auto and reports stoppedForReview', async () => {
+    const { root, p } = await project();
+    const { fns, calls } = fakes(p, cleanScript);
+    const r = await runPipeline(root, {}, fns);
+    expect(calls).toEqual(['transcribe', 'rewrite']);
+    expect(r).toMatchObject({ stoppedForReview: true, ran: ['transcribe', 'rewrite'], reviewPath: p.script });
+    expect((await readJson(p.script, ScriptSchema)).status).toBe('draft');
+  });
+
+  it('--from voice skips earlier stages', async () => {
+    const { root, p } = await project();
+    const { fns, calls } = fakes(p, cleanScript);
+    const r = await runPipeline(root, { from: 'voice' }, fns);
+    expect(calls).toEqual(['voice', 'retime', 'zoom', 'render']);
+    expect(r.stoppedForReview).toBe(false);
+  });
+
+  it('auto still stops when the script has a flagged beat', async () => {
+    const { root, p } = await project();
+    const flagged: Script = {
+      status: 'draft',
+      beats: [{ ...cleanScript.beats[0], flags: ['unsupported: Payroll'] }],
+    };
+    const { fns, calls } = fakes(p, flagged);
+    const r = await runPipeline(root, { auto: true }, fns);
+    expect(r.stoppedForReview).toBe(true);
+    expect(calls).toEqual(['transcribe', 'rewrite']);
+  });
+
+  it('auto still stops when the script carries warnings (dropped content, lost negation)', async () => {
+    const { root, p } = await project();
+    const warned: Script = { ...cleanScript, warnings: ['dropped utterance 1: "delete the old invoice"'] };
+    const { fns } = fakes(p, warned);
+    expect((await runPipeline(root, { auto: true }, fns)).stoppedForReview).toBe(true);
+  });
+
+  it('auto still stops when the script has no beats but the transcript had words', async () => {
+    const { root, p } = await project();
+    await writeJson(p.transcript, { words: [{ text: 'hello', start: 0, end: 300 }] });
+    const { fns } = fakes(p, { status: 'draft', beats: [] });
+    expect((await runPipeline(root, { auto: true }, fns)).stoppedForReview).toBe(true);
+  });
+
+  it('auto still stops when a beat came from the fallback', async () => {
+    const { root, p } = await project();
+    const fallback: Script = { status: 'draft', beats: [{ ...cleanScript.beats[0], source: 'fallback' }] };
+    const { fns } = fakes(p, fallback);
+    expect((await runPipeline(root, { auto: true }, fns)).stoppedForReview).toBe(true);
+  });
+
+  it('a throwing stage stops the run and the error names the stage', async () => {
+    const { root, p } = await project();
+    const { fns, calls } = fakes(p, cleanScript, 'voice');
+    await expect(runPipeline(root, { auto: true }, fns)).rejects.toThrow(/stage 'voice' failed.*boom/s);
+    expect(calls).toEqual(['transcribe', 'rewrite', 'voice']);
+  });
+
+  it('records each successful stage in project.json', async () => {
+    const { root, p } = await project();
+    const { fns } = fakes(p, cleanScript, 'zoom');
+    await runPipeline(root, { auto: true }, fns).catch(() => {});
+    const m = await readJson(p.meta, ProjectMetaSchema);
+    expect(Object.keys(m.stages).sort()).toEqual(['retime', 'rewrite', 'transcribe', 'voice']);
+    expect(typeof m.stages.voice?.doneAt).toBe('string');
+  });
+});
+
+describe('runRetime / runZoom', () => {
+  it('builds a time map from the script and voice, then a zoom plan from the remapped events', async () => {
+    const { root, p } = await project();
+    await mkdir(join(root, 'raw'), { recursive: true });
+    const script: Script = {
+      status: 'approved',
+      beats: [{ id: 0, text: 'Click the button.', srcStart: 2000, srcEnd: 4000, source: 'llm', flags: [] }],
+    };
+    await writeJson(p.script, script);
+    await writeJson(p.voiceManifest, { beats: [{ id: 0, file: '0.wav', durationMs: 2000 }] });
+    await writeFile(
+      p.events,
+      JSON.stringify({
+        t: 3000,
+        type: 'click',
+        x: 600,
+        y: 300,
+        box: { x: 500, y: 280, w: 200, h: 40 },
+        selector: null,
+        text: 'Go',
+      }) + '\n',
+    );
+
+    const timeMap = await runRetime(root);
+    expect((await readJson(p.timeMap, TimeMapSchema)).totalOutMs).toBe(timeMap.totalOutMs);
+    const beatSeg = timeMap.segments.find((s) => s.kind === 'beat')!;
+    expect(beatSeg.outEnd - beatSeg.outStart).toBeCloseTo(2000, 6);
+
+    const plan = await runZoom(root);
+    expect((await readJson(p.zoomPlan, ZoomPlanSchema)).keyframes).toEqual(plan.keyframes);
+    const zoomedIn = plan.keyframes.find((k) => k.scale > 1.3)!;
+    expect(zoomedIn.t).toBeCloseTo(beatSeg.outStart + 1000, 6);
+  });
+
+  it('with no events at all the zoom plan is empty', async () => {
+    const { root, p } = await project();
+    await mkdir(join(root, 'raw'), { recursive: true });
+    await writeJson(p.script, { status: 'approved', beats: [] });
+    await writeJson(p.voiceManifest, { beats: [] });
+    await writeFile(p.events, '');
+    await runRetime(root);
+    expect((await runZoom(root)).keyframes).toEqual([]);
+  });
+});

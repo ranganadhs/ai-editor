@@ -1,0 +1,19 @@
+import { build } from 'esbuild';
+import { copyFile, mkdir } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+export async function buildRender(root: string): Promise<string> {
+  const src = join(root, 'src', 'render');
+  const out = resolve(root, 'dist', 'render');
+  await mkdir(out, { recursive: true });
+  await build({ entryPoints: [join(src, 'main.ts')], bundle: true, platform: 'node', format: 'cjs', external: ['electron'], outfile: join(out, 'main.cjs'), logLevel: 'warning' });
+  await build({ entryPoints: [join(src, 'preload.ts')], bundle: true, platform: 'node', format: 'cjs', external: ['electron'], outfile: join(out, 'preload.cjs'), logLevel: 'warning' });
+  await build({ entryPoints: [join(src, 'page.ts')], bundle: true, platform: 'browser', format: 'iife', outfile: join(out, 'page.js'), logLevel: 'warning' });
+  await copyFile(join(src, 'page.html'), join(out, 'page.html'));
+  return out;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  buildRender(resolve(import.meta.dirname, '..')).then((out) => console.log(`render bundle written to ${out}`), (e) => { console.error(e); process.exit(1); });
+}

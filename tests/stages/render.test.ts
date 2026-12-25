@@ -1,0 +1,88 @@
+import { describe, expect, it } from 'vitest';
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { access, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { makeFixture } from '../../scripts/make-fixture';
+import { buildTimeMap, remapEvents } from '../../src/core/timemap';
+import { planZoom } from '../../src/core/zoomplan';
+import { runCommand } from '../../src/lib/exec';
+import { probe } from '../../src/lib/ffmpeg';
+import { projectPaths } from '../../src/project/paths';
+import { readEvents, readJson, writeJson } from '../../src/project/store';
+import { ProjectMetaSchema, type Beat, type VoiceManifest } from '../../src/project/types';
+import { buildRender } from '../../scripts/build-render';
+import { PKG_ROOT } from '../../src/config';
+import { runRender } from '../../src/stages/render';
+
+describe.skipIf(!process.env.RUN_INTEGRATION)('runRender (integration)', () => {
+  it('renders the fixture with tone narration into a valid mp4', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dp-render #1 '));
+    await makeFixture(root);
+    const p = projectPaths(root);
+    const meta = await readJson(p.meta, ProjectMetaSchema);
+    const events = await readEvents(p.events);
+
+    await mkdir(p.voiceDir, { recursive: true });
+    for (const id of [0, 1]) {
+      const r = await runCommand('ffmpeg', [
+        '-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1.5:sample_rate=24000',
+        '-ac', '1', join(p.voiceDir, `${id}.wav`),
+      ]);
+      expect(r.code).toBe(0);
+    }
+    const manifest: VoiceManifest = {
+      beats: [
+        { id: 0, file: '0.wav', durationMs: 1500 },
+        { id: 1, file: '1.wav', durationMs: 1500 },
+      ],
+    };
+    const beats: Beat[] = [
+      { id: 0, text: 'one', srcStart: 4000, srcEnd: 6000 },
+      { id: 1, text: 'two', srcStart: 12_000, srcEnd: 13_500 },
+    ];
+    const timeMap = buildTimeMap({ beats, narrationMs: { 0: 1500, 1: 1500 }, events, srcDurationMs: meta.srcDurationMs });
+    const zoomPlan = planZoom(remapEvents(events, timeMap), meta.viewport);
+    await writeJson(p.voiceManifest, manifest);
+    await writeJson(p.timeMap, timeMap);
+    await writeJson(p.zoomPlan, zoomPlan);
+
+    const out = await runRender(root);
+    await expect(access(`${out.replace(/\.mp4$/, '')}.partial.mp4`)).rejects.toThrow(); // no temp file left behind
+    const info = await probe(out);
+    expect(info).toMatchObject({ width: 1280, height: 720, videoCodec: 'h264', hasAudio: true });
+    expect(Math.abs(info.durationMs - timeMap.totalOutMs)).toBeLessThanOrEqual(150);
+  }, 600_000);
+
+  it('a failed render keeps the previous output and leaves no temp file', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'dp-render-fail-'));
+    const out = join(dir, 'final.mp4');
+    const audio = join(dir, 'a.wav');
+    await writeFile(out, 'PREVIOUS GOOD VIDEO');
+    expect((await runCommand('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'anullsrc=r=24000:cl=mono:d=1', audio])).code).toBe(0);
+    // frames that do not exist make the render page fail on the first frame
+    const job = {
+      viewport: { width: 320, height: 180 },
+      fps: 30,
+      totalOutMs: 1000,
+      srcFrameCount: 30,
+      timeMap: { segments: [{ kind: 'gap', srcStart: 0, srcEnd: 1000, outStart: 0, outEnd: 1000, speed: 1, hold: 0 }], totalOutMs: 1000 },
+      zoomPlan: { keyframes: [], crossfades: [] },
+      events: [],
+      framesDir: join(dir, 'no-such-frames'),
+    };
+    await writeFile(join(dir, 'job.json'), JSON.stringify(job));
+    const bundle = await buildRender(PKG_ROOT);
+    const electron = createRequire(import.meta.url)('electron') as unknown as string;
+    const code: number = await new Promise((res) => {
+      const child = spawn(electron, [join(bundle, 'main.cjs'), '--job', join(dir, 'job.json'), '--out', out, '--audio', audio], {
+        stdio: 'ignore',
+      });
+      child.on('close', (c) => res(c ?? 1));
+    });
+    expect(code).not.toBe(0);
+    expect(await readFile(out, 'utf8')).toBe('PREVIOUS GOOD VIDEO');
+    await expect(access(join(dir, 'final.partial.mp4'))).rejects.toThrow();
+  }, 120_000);
+});
