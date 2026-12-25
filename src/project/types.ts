@@ -35,7 +35,20 @@ export const STAGE_NAMES = ['transcribe', 'rewrite', 'voice', 'retime', 'zoom', 
 export const StageNameSchema = z.enum(STAGE_NAMES);
 export type StageName = z.infer<typeof StageNameSchema>;
 
+export const ZoomStrengthSchema = z.enum(['subtle', 'balanced', 'punchy']);
+export type ZoomStrength = z.infer<typeof ZoomStrengthSchema>;
+
+export const ProjectSettingsSchema = z.object({
+  zoomStrength: ZoomStrengthSchema.optional(),
+  voice: z.string().optional(),
+  /** Words below this confidence are shown as "check this"; remembered so the review matches the run. */
+  confidenceThreshold: z.number().min(0).max(1).optional(),
+});
+export type ProjectSettings = z.infer<typeof ProjectSettingsSchema>;
+
 export const ProjectMetaSchema = z.object({
+  name: z.string().optional(),
+  settings: ProjectSettingsSchema.optional(),
   version: z.literal(1),
   viewport: z.object({ width: z.number(), height: z.number(), dpr: z.number() }),
   fps: z.number(),
@@ -45,7 +58,15 @@ export const ProjectMetaSchema = z.object({
 });
 export type ProjectMeta = z.infer<typeof ProjectMetaSchema>;
 
-export const WordSchema = z.object({ text: z.string(), start: z.number(), end: z.number() });
+export const WordSchema = z.object({
+  text: z.string(),
+  start: z.number(),
+  end: z.number(),
+  /** Speech-model confidence 0..1 (lowest probability among the word's letter/digit tokens). */
+  confidence: z.number().optional(),
+  /** True once a person has corrected this word. */
+  edited: z.boolean().optional(),
+});
 export type Word = z.infer<typeof WordSchema>;
 export const TranscriptSchema = z.object({ words: z.array(WordSchema) });
 export type Transcript = z.infer<typeof TranscriptSchema>;
@@ -69,6 +90,8 @@ export const ScriptSchema = z.object({
   beats: z.array(ScriptBeatSchema),
   /** Script-level problems that need a human look (dropped content, lost negations). */
   warnings: z.array(z.string()).optional(),
+  /** Utterances the model emptied that had real content; the user can restore them. */
+  dropped: z.array(z.object({ id: z.number().int(), raw: z.string(), srcStart: z.number(), srcEnd: z.number() })).optional(),
 });
 export type Script = z.infer<typeof ScriptSchema>;
 

@@ -2,37 +2,25 @@ import { parseArgs } from 'node:util';
 import { DEFAULTS } from './config';
 import { checkTools } from './doctor';
 import { runCommand } from './lib/exec';
-import { runPipeline, STAGES, type StageFns } from './pipeline';
+import { realStageFns } from './engine/stages';
+import { runPipeline, STAGES } from './pipeline';
 import { STAGE_NAMES, type StageName } from './project/types';
-import { approveScript, runRewrite } from './stages/rewrite';
-import { runRender } from './stages/render';
-import { runRetime } from './stages/retime';
+import { approveScript } from './stages/rewrite';
 import { recoverProject } from './recorder/recorder';
-import { runTranscribe } from './stages/transcribe';
-import { runVoice } from './stages/voice';
-import { runZoom } from './stages/zoom';
+import { listProjects } from './projects/index';
+import { formatTranscriptReview } from './review/format';
+import { getTranscriptReview } from './review/readModels';
+import { fixWord } from './review/transcript';
 
 const USAGE = `usage:
   ai-editor doctor
   ai-editor process <project> [--from <stage>] [--auto]
   ai-editor approve <project>
+  ai-editor transcript <project>            show what was heard and which words are in doubt
+  ai-editor fix <project> <wrong> <right>   correct a word everywhere in the transcript
+  ai-editor projects <folder>               list recordings and projects with their status
   ai-editor recover <project-folder>   rebuild a recording that was interrupted
 stages: ${STAGE_NAMES.join(', ')}`;
-
-const realStages = (onStart: (s: StageName) => void): StageFns => {
-  const wrap = (name: StageName, fn: (root: string) => Promise<unknown>) => async (root: string) => {
-    onStart(name);
-    return fn(root);
-  };
-  return {
-    transcribe: wrap('transcribe', (r) => runTranscribe(r)),
-    rewrite: wrap('rewrite', (r) => runRewrite(r)),
-    voice: wrap('voice', (r) => runVoice(r)),
-    retime: wrap('retime', runRetime),
-    zoom: wrap('zoom', runZoom),
-    render: wrap('render', runRender),
-  };
-};
 
 async function main(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
@@ -57,11 +45,21 @@ async function main(argv: string[]): Promise<number> {
       const result = await runPipeline(
         root,
         { from: values.from as StageName | undefined, auto: values.auto },
-        realStages((s) => console.log(`[${STAGES.indexOf(s) + 1}/${STAGES.length}] ${s}...`)),
+        realStageFns,
+        (e) => {
+          if (e.type === 'stage-start') console.log(`[${STAGES.indexOf(e.stage) + 1}/${STAGES.length}] ${e.stage}...`);
+        },
       );
       if (result.stoppedForReview) {
-        console.log(`\nScript ready for review: ${result.reviewPath}`);
-        console.log(`Edit it if needed, then run:\n  ai-editor approve ${root} && ai-editor process ${root} --from voice`);
+        if (result.reviewKind === 'transcript') {
+          console.log(`\nTranscript ready for review: ${result.reviewPath}`);
+          console.log(`See what may be wrong:  ai-editor transcript "${root}"`);
+          console.log(`Fix a word everywhere:   ai-editor fix "${root}" <wrong> <right>`);
+          console.log(`Then continue:           ai-editor process "${root}" --from rewrite`);
+        } else {
+          console.log(`\nScript ready for review: ${result.reviewPath}`);
+          console.log(`Edit it if needed, then run:\n  ai-editor approve "${root}" && ai-editor process "${root}" --from voice`);
+        }
         return 0;
       }
       console.log(`\ndone. ran: ${result.ran.join(', ')}`);
@@ -71,6 +69,32 @@ async function main(argv: string[]): Promise<number> {
       if (!rest[0]) return (console.error(USAGE), 2);
       await approveScript(rest[0]);
       console.log('script approved');
+      return 0;
+    }
+    case 'transcript': {
+      if (!rest[0]) return (console.error(USAGE), 2);
+      console.log(formatTranscriptReview(await getTranscriptReview(rest[0])));
+      return 0;
+    }
+    case 'fix': {
+      const [root, wrong, right] = rest;
+      if (!root || wrong === undefined || right === undefined) return (console.error(USAGE), 2);
+      const changed = await fixWord(root, wrong, right);
+      if (changed === 0) {
+        console.error(`no word like "${wrong}" in the transcript`);
+        return 1;
+      }
+      console.log(`changed ${changed} word(s): "${wrong}" -> "${right}". Continue with: ai-editor process "${root}" --from rewrite`);
+      return 0;
+    }
+    case 'projects': {
+      if (!rest[0]) return (console.error(USAGE), 2);
+      const list = await listProjects(rest[0]);
+      if (list.length === 0) console.log('no projects found');
+      for (const x of list) {
+        const d = x.srcDurationMs === null ? '--:--' : `${Math.floor(x.srcDurationMs / 60000)}:${String(Math.floor((x.srcDurationMs % 60000) / 1000)).padStart(2, '0')}`;
+        console.log(`${x.status.padEnd(18)} ${d.padEnd(6)} ${x.name}  (${x.root})`);
+      }
       return 0;
     }
     case 'recover': {

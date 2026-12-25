@@ -97,6 +97,7 @@ async function finishProject(
   const { durationMs } = await probe(join(rawDir, 'video.mp4'));
   const meta: ProjectMeta = {
     version: 1,
+    name: session.name,
     viewport: { ...session.viewport, dpr: 1 },
     fps: session.fps,
     srcDurationMs: durationMs,

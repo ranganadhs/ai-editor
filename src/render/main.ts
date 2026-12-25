@@ -26,6 +26,8 @@ const arm = (ms: number) => {
 };
 let ffmpeg: ChildProcess;
 let ffmpegStderr = '';
+let framesPushed = 0;
+const totalFrameCount = Math.ceil((job.totalOutMs * job.fps) / 1000);
 let exited: Promise<number>;
 
 function startFfmpeg() {
@@ -80,6 +82,8 @@ app.whenReady().then(() => {
   ipcMain.handle('frame:push', async (_e, bytes: ArrayBuffer) => {
     const stdin = ffmpeg.stdin!;
     arm(FRAME_TIMEOUT_MS);
+    framesPushed++;
+    if (framesPushed % 15 === 0 || framesPushed === totalFrameCount) process.stderr.write(`PROGRESS ${framesPushed} ${totalFrameCount}\n`);
     if (!stdin.write(Buffer.from(bytes))) {
       const stopped = await Promise.race([once(stdin, 'drain').then(() => false), exited.then(() => true)]);
       if (stopped) fail('ffmpeg stopped while frames were still being sent');

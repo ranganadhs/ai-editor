@@ -14,6 +14,7 @@ import {
   ZoomPlanSchema,
   type ProjectMeta,
   type Script,
+  type Transcript,
 } from '../src/project/types';
 
 const meta: ProjectMeta = {
@@ -32,7 +33,9 @@ async function project() {
   return { root, p };
 }
 
-function fakes(p: ReturnType<typeof projectPaths>, script: Script, failAt?: string) {
+const confident: Transcript = { words: [{ text: 'hello', start: 0, end: 300, confidence: 0.95 }] };
+
+function fakes(p: ReturnType<typeof projectPaths>, script: Script, failAt?: string, transcript: Transcript = confident) {
   const calls: string[] = [];
   const fns = Object.fromEntries(
     STAGES.map((name) => [
@@ -40,6 +43,7 @@ function fakes(p: ReturnType<typeof projectPaths>, script: Script, failAt?: stri
       async () => {
         calls.push(name);
         if (name === failAt) throw new Error('boom');
+        if (name === 'transcribe') await writeJson(p.transcript, transcript);
         if (name === 'rewrite') await writeJson(p.script, script);
       },
     ]),
@@ -62,13 +66,65 @@ describe('runPipeline', () => {
     expect((await readJson(p.script, ScriptSchema)).status).toBe('approved');
   });
 
-  it('stops after rewrite without auto and reports stoppedForReview', async () => {
+  it('starting from rewrite without auto stops after rewrite with reviewKind script', async () => {
+    const { root, p } = await project();
+    const { fns, calls } = fakes(p, cleanScript);
+    const r = await runPipeline(root, { from: 'rewrite' }, fns);
+    expect(calls).toEqual(['rewrite']);
+    expect(r).toMatchObject({ stoppedForReview: true, reviewKind: 'script', ran: ['rewrite'], reviewPath: p.script });
+    expect((await readJson(p.script, ScriptSchema)).status).toBe('draft');
+  });
+
+  it('the default run stops after transcribe for transcript review, even with no unsure word (Review Focus 1)', async () => {
     const { root, p } = await project();
     const { fns, calls } = fakes(p, cleanScript);
     const r = await runPipeline(root, {}, fns);
-    expect(calls).toEqual(['transcribe', 'rewrite']);
-    expect(r).toMatchObject({ stoppedForReview: true, ran: ['transcribe', 'rewrite'], reviewPath: p.script });
-    expect((await readJson(p.script, ScriptSchema)).status).toBe('draft');
+    expect(calls).toEqual(['transcribe']);
+    expect(r).toMatchObject({ stoppedForReview: true, reviewKind: 'transcript', ran: ['transcribe'], reviewPath: p.transcript });
+  });
+
+  it('auto continues past the transcript when no word is unsure', async () => {
+    const { root, p } = await project();
+    const { fns, calls } = fakes(p, cleanScript);
+    const r = await runPipeline(root, { auto: true }, fns);
+    expect(calls).toEqual([...STAGES]);
+    expect(r.stoppedForReview).toBe(false);
+  });
+
+  it('auto stops after transcribe when a word is under the threshold', async () => {
+    const { root, p } = await project();
+    const shaky: Transcript = { words: [{ text: 'costumer', start: 0, end: 400, confidence: 0.3 }] };
+    const { fns, calls } = fakes(p, cleanScript, undefined, shaky);
+    const r = await runPipeline(root, { auto: true }, fns);
+    expect(calls).toEqual(['transcribe']);
+    expect(r).toMatchObject({ stoppedForReview: true, reviewKind: 'transcript' });
+  });
+
+  it('filler words under the threshold do not count as unsure', async () => {
+    const { root, p } = await project();
+    const fillers: Transcript = { words: [{ text: 'um,', start: 0, end: 300, confidence: 0.2 }, { text: 'hello', start: 320, end: 600, confidence: 0.9 }] };
+    const { fns } = fakes(p, cleanScript, undefined, fillers);
+    expect((await runPipeline(root, { auto: true }, fns)).stoppedForReview).toBe(false);
+  });
+
+  it('the confidenceThreshold option is honored', async () => {
+    const { root, p } = await project();
+    const mid: Transcript = { words: [{ text: 'almost', start: 0, end: 400, confidence: 0.5 }] };
+    const a = fakes(p, cleanScript, undefined, mid);
+    expect((await runPipeline(root, { auto: true }, a.fns)).reviewKind).toBe('transcript'); // 0.5 < default 0.55
+    const b = fakes(p, cleanScript, undefined, mid);
+    expect((await runPipeline(root, { auto: true, confidenceThreshold: 0.4 }, b.fns)).stoppedForReview).toBe(false);
+  });
+
+  it('starting from rewrite never stops for the transcript', async () => {
+    const { root, p } = await project();
+    const shaky: Transcript = { words: [{ text: 'costumer', start: 0, end: 400, confidence: 0.3 }] };
+    await writeJson(p.transcript, shaky);
+    const { fns, calls } = fakes(p, cleanScript, undefined, shaky);
+    const r = await runPipeline(root, { from: 'rewrite', auto: true }, fns);
+    expect(calls[0]).toBe('rewrite');
+    expect(r.reviewKind).toBeUndefined(); // the transcript gate belongs to the run that executes `transcribe`
+    expect(r.stoppedForReview).toBe(false); // a clean script with auto is approved and the run finishes
   });
 
   it('--from voice skips earlier stages', async () => {
@@ -88,6 +144,7 @@ describe('runPipeline', () => {
     const { fns, calls } = fakes(p, flagged);
     const r = await runPipeline(root, { auto: true }, fns);
     expect(r.stoppedForReview).toBe(true);
+    expect(r.reviewKind).toBe('script');
     expect(calls).toEqual(['transcribe', 'rewrite']);
   });
 
@@ -171,5 +228,65 @@ describe('runRetime / runZoom', () => {
     await writeFile(p.events, '');
     await runRetime(root);
     expect((await runZoom(root)).keyframes).toEqual([]);
+  });
+
+  describe('stale state', () => {
+    it('re-running from rewrite after a finished project removes the old final video and voice', async () => {
+      const { root, p } = await project();
+      await mkdir(p.voiceDir, { recursive: true });
+      await writeFile(join(p.voiceDir, '0.wav'), 'x');
+      await mkdir(join(p.final, '..'), { recursive: true });
+      await writeFile(p.final, 'x');
+      await writeJson(p.transcript, confident);
+      const { fns } = fakes(p, cleanScript);
+      await runPipeline(root, { from: 'rewrite' }, fns);
+      const { access } = await import('node:fs/promises');
+      const gone = (f: string) => access(f).then(() => false, () => true);
+      expect(await gone(p.final)).toBe(true);
+      expect(await gone(p.voiceDir)).toBe(true);
+    });
+
+    it('a plain re-run does not re-transcribe over a hand-corrected transcript', async () => {
+      const { root, p } = await project();
+      await writeJson(p.transcript, { words: [{ text: 'customer', start: 0, end: 300, confidence: 0.3, edited: true }] });
+      const { fns, calls } = fakes(p, cleanScript);
+      await runPipeline(root, { auto: true }, fns);
+      expect(calls).not.toContain('transcribe');
+      expect(calls[0]).toBe('rewrite');
+    });
+
+    it('an explicit --from transcribe does re-transcribe', async () => {
+      const { root, p } = await project();
+      await writeJson(p.transcript, { words: [{ text: 'customer', start: 0, end: 300, confidence: 0.3, edited: true }] });
+      const { fns, calls } = fakes(p, cleanScript);
+      await runPipeline(root, { from: 'transcribe', auto: true }, fns);
+      expect(calls[0]).toBe('transcribe');
+    });
+
+    it('remembers the confidence threshold so the review shows what the run stopped for', async () => {
+      const { root, p } = await project();
+      const t: Transcript = { words: [{ text: 'hello', start: 0, end: 300, confidence: 0.6 }] };
+      const { fns } = fakes(p, cleanScript, undefined, t);
+      const r = await runPipeline(root, { auto: true, confidenceThreshold: 0.7 }, fns);
+      expect(r.reviewKind).toBe('transcript');
+      const { getTranscriptReview } = await import('../src/review/readModels');
+      const review = await getTranscriptReview(root);
+      expect(review.threshold).toBe(0.7);
+      expect(review.unsureCount).toBe(1);
+    });
+
+    it('emits an error event when work after a stage fails, and tolerates an async listener that rejects', async () => {
+      const { root, p } = await project();
+      const { fns } = fakes(p, cleanScript);
+      const events: string[] = [];
+      const bad = async () => {
+        throw new Error('listener');
+      };
+      await runPipeline(root, { auto: true }, fns, bad as never);
+      // post-stage failure: break project.json after transcribe
+      const broken = { ...fns, transcribe: async () => { await writeJson(p.transcript, confident); await writeFile(p.meta, '{not json'); } } as StageFns;
+      await expect(runPipeline(root, { auto: true }, broken, (e) => events.push(e.type))).rejects.toThrow();
+      expect(events.filter((e) => e === 'error')).toHaveLength(1);
+    });
   });
 });

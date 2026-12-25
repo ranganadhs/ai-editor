@@ -10,12 +10,22 @@ import { ProjectMetaSchema, type GlossaryEntry, type Transcript, type Word } fro
 interface WhisperSegment {
   offsets: { from: number; to: number };
   text: string;
+  tokens?: { text: string; p: number }[];
 }
 
 const NON_SPEECH = /^[\[(].*[\])]$/;
 const PUNCTUATION_ONLY = /^[^\p{L}\p{N}]+$/u;
 
-/** Parses whisper-cli `-oj` output produced with `-ml 1 -sow` (one word per segment). */
+/**
+ * A word's confidence is the lowest probability among its letter/digit tokens. Punctuation tokens carry their own
+ * (often low) scores and special tokens like [_BEG_] are not speech, so neither counts.
+ */
+export function wordConfidence(tokens: { text: string; p: number }[]): number | undefined {
+  const scores = tokens.filter((t) => /[\p{L}\p{N}]/u.test(t.text) && !t.text.trim().startsWith('[_')).map((t) => t.p);
+  return scores.length ? Math.min(...scores) : undefined;
+}
+
+/** Parses whisper-cli `-ojf` output produced with `-ml 1 -sow` (one word per segment). */
 export function parseWhisperJson(json: unknown): Word[] {
   const segments = ((json as { transcription?: WhisperSegment[] }).transcription ?? []) as WhisperSegment[];
   const words: Word[] = [];
@@ -28,9 +38,16 @@ export function parseWhisperJson(json: unknown): Word[] {
       prev.end = Math.max(prev.end, s.offsets.to);
       continue;
     }
-    words.push({ text, start: s.offsets.from, end: s.offsets.to });
+    const confidence = s.tokens ? wordConfidence(s.tokens) : undefined;
+    words.push({ text, start: s.offsets.from, end: s.offsets.to, ...(confidence !== undefined ? { confidence } : {}) });
   }
   return words;
+}
+
+/** `whisper_print_progress_callback: progress =  45%` -> 0.45 */
+export function parseWhisperProgress(line: string): number | null {
+  const m = line.match(/progress\s*=\s*(\d+)%/);
+  return m ? Number(m[1]) / 100 : null;
 }
 
 export function glossaryPrompt(glossary: GlossaryEntry[]): string {
@@ -41,6 +58,7 @@ export async function runTranscribe(
   root: string,
   run: typeof runCommand = runCommand,
   cfg: Config = DEFAULTS,
+  report?: (fraction: number | null, detail?: string) => void,
 ): Promise<Transcript> {
   const p = projectPaths(root);
   const meta = await readJson(p.meta, ProjectMetaSchema);
@@ -52,17 +70,29 @@ export async function runTranscribe(
 
   const model = resolve(cfg.whisperModel);
   const prompt = glossaryPrompt(meta.glossary);
-  const args = ['-m', model, '-f', p.audio16k, '-l', 'en', '-ml', '1', '-sow', '-oj', '-of', p.whisperOut];
+  const args = ['-m', model, '-f', p.audio16k, '-l', 'en', '-ml', '1', '-sow', '-ojf', '-pp', '-of', p.whisperOut];
   if (prompt) args.push('--prompt', prompt);
   if (!existsSync(model)) {
     throw new Error(`whisper model missing at ${model}; run: bash ${FETCH_MODELS} whisper`);
   }
-  const w = await run('whisper-cli', args);
+  let pending = '';
+  const w = await run('whisper-cli', args, {
+    onStderr: (chunk) => {
+      pending += chunk;
+      const lines = pending.split(/[\r\n]+/);
+      pending = lines.pop() ?? '';
+      for (const line of lines) {
+        const f = parseWhisperProgress(line);
+        if (f !== null) report?.(f, 'listening');
+      }
+    },
+  });
   if (w.code === 127) throw new Error('whisper-cli not found; install it with: brew install whisper-cpp');
   if (w.code !== 0) throw new Error(`whisper-cli failed (${w.code}): ${w.stderr.trim().split('\n').slice(-3).join(' ')}`);
 
   const words = parseWhisperJson(JSON.parse(await readFile(`${p.whisperOut}.json`, 'utf8')));
   const transcript: Transcript = { words };
   await writeJson(p.transcript, transcript);
+  report?.(1, 'done');
   return transcript;
 }

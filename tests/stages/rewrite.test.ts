@@ -324,6 +324,23 @@ describe('rewriteScript with many utterances and risky output', () => {
     expect(s.warnings![0]).toMatch(/dropped.*delete the old invoice/i);
   });
 
+  it('stores the dropped utterance next to the warning so it can be restored', async () => {
+    const dropped: Utterance[] = [
+      { id: 0, srcStart: 100, srcEnd: 3000, text: 'now delete the old invoice from the list' },
+      { id: 1, srcStart: 4000, srcEnd: 5000, text: 'um uh' },
+    ];
+    const { chat } = scripted(JSON.stringify({ beats: [{ id: 0, text: '' }, { id: 1, text: '' }] }));
+    const s = await rewriteScript({ utterances: dropped, events: [], glossary: [], chat });
+    expect(s.dropped).toEqual([{ id: 0, raw: 'now delete the old invoice from the list', srcStart: 100, srcEnd: 3000 }]);
+    expect(s.warnings).toHaveLength(1);
+  });
+
+  it('has no dropped list for a clean rewrite', async () => {
+    const { chat } = scripted(good);
+    const s = await rewriteScript({ utterances, events, glossary: [], chat });
+    expect(s.dropped).toBeUndefined();
+  });
+
   it('warns when negations disappear from the cleaned text', async () => {
     const risky: Utterance[] = [{ id: 0, srcStart: 0, srcEnd: 3000, text: 'you cannot undo this' }];
     const { chat } = scripted(JSON.stringify({ beats: [{ id: 0, text: 'You can undo this at any time.' }] }));

@@ -1,4 +1,4 @@
-import type { RecEvent, ZoomKeyframe, ZoomPlan } from '../project/types';
+import type { RecEvent, ZoomKeyframe, ZoomPlan, ZoomStrength } from '../project/types';
 
 export interface ZoomOptions {
   minScale: number;
@@ -24,6 +24,13 @@ export const DEFAULT_ZOOM: ZoomOptions = {
   panMs: 300,
   outMs: 500,
   crossfadeMs: 250,
+};
+
+/** The three zoom strengths offered to the user (Balanced is the defaults above). */
+export const ZOOM_PRESETS: Record<ZoomStrength, Partial<ZoomOptions>> = {
+  subtle: { maxScale: 1.8, holdMs: 1000 },
+  balanced: {},
+  punchy: { maxScale: 3.0, holdMs: 2000, fallbackScale: 2.0 },
 };
 
 type Viewport = { width: number; height: number };

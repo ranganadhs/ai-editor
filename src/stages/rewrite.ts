@@ -24,26 +24,29 @@ export interface Utterance {
 
 export type ChatFn = (req: { system: string; user: string; schema: object }) => Promise<string>;
 
+/** Groups word indexes into lines: a pause longer than `pauseMs`, or `maxWords` words, starts a new line. */
+export function groupWordIndexes(words: Word[], pauseMs = 700, maxWords = 30): number[][] {
+  const groups: number[][] = [];
+  let current: number[] = [];
+  words.forEach((w, i) => {
+    const last = current.length ? words[current[current.length - 1]] : null;
+    if (last && (w.start - last.end > pauseMs || current.length >= maxWords)) {
+      groups.push(current);
+      current = [];
+    }
+    current.push(i);
+  });
+  if (current.length) groups.push(current);
+  return groups;
+}
+
 export function parseUtterances(words: Word[], pauseMs = 700, maxWords = 30): Utterance[] {
-  const out: Utterance[] = [];
-  let group: Word[] = [];
-  const flush = () => {
-    if (!group.length) return;
-    out.push({
-      id: out.length,
-      srcStart: group[0].start,
-      srcEnd: group[group.length - 1].end,
-      text: group.map((w) => w.text).join(' '),
-    });
-    group = [];
-  };
-  for (const w of words) {
-    const last = group[group.length - 1];
-    if (last && (w.start - last.end > pauseMs || group.length >= maxWords)) flush();
-    group.push(w);
-  }
-  flush();
-  return out;
+  return groupWordIndexes(words, pauseMs, maxWords).map((idx, id) => ({
+    id,
+    srcStart: words[idx[0]].start,
+    srcEnd: words[idx[idx.length - 1]].end,
+    text: idx.map((i) => words[i].text).join(' '),
+  }));
 }
 
 export function eventContext(u: Utterance, events: RecEvent[]): string[] {
@@ -91,6 +94,15 @@ function parseLlm(raw: string, utterances: Utterance[]): Map<number, string> | n
   return new Map(parsed.data.beats.map((b) => [b.id, b.text.trim()]));
 }
 
+/** Everything said or clicked in the recording: terms in a narration line must be supported by one of these. */
+export function supportTexts(utterances: Utterance[], events: RecEvent[], glossary: GlossaryEntry[]): string[] {
+  return [
+    ...utterances.map((u) => u.text),
+    ...utterances.flatMap((u) => eventContext(u, events)),
+    ...glossary.flatMap((g) => [g.term, g.spoken ?? '']),
+  ];
+}
+
 export const CHUNK_SIZE = 12;
 
 export async function rewriteScript(args: {
@@ -99,6 +111,7 @@ export async function rewriteScript(args: {
   glossary: GlossaryEntry[];
   chat: ChatFn;
   chunkSize?: number;
+  onChunk?: (done: number, total: number) => void;
 }): Promise<Script> {
   const { utterances, events, glossary, chat } = args;
   const chunkSize = args.chunkSize ?? CHUNK_SIZE;
@@ -122,16 +135,14 @@ export async function rewriteScript(args: {
     }
     if (result) result.forEach((text, id) => llmText.set(id, text));
     else slice.forEach((u) => fallbackIds.add(u.id));
+    args.onChunk?.(Math.floor(i / chunkSize) + 1, Math.ceil(utterances.length / chunkSize));
   }
 
   // the model may move words between neighbouring utterances, so check against everything said and clicked
-  const support = [
-    ...utterances.map((u) => u.text),
-    ...[...contexts.values()].flat(),
-    ...glossary.flatMap((g) => [g.term, g.spoken ?? '']),
-  ];
+  const support = supportTexts(utterances, events, glossary);
   const beats: Script['beats'] = [];
   const warnings: string[] = [];
+  const dropped: NonNullable<Script['dropped']> = [];
   let rawNegations = 0;
   let cleanedNegations = 0;
   for (const u of utterances) {
@@ -145,7 +156,10 @@ export async function rewriteScript(args: {
     rawNegations += negationCount(u.text);
     if (!text) {
       const kept = basicClean(u.text);
-      if (kept.split(/\s+/).filter(Boolean).length >= 4) warnings.push(`dropped utterance ${u.id}: "${kept}"`);
+      if (kept.split(/\s+/).filter(Boolean).length >= 4) {
+        warnings.push(`dropped utterance ${u.id}: "${kept}"`);
+        dropped.push({ id: u.id, raw: u.text, srcStart: u.srcStart, srcEnd: u.srcEnd });
+      }
       continue;
     }
     cleanedNegations += negationCount(text);
@@ -157,7 +171,12 @@ export async function rewriteScript(args: {
       `possible dropped negation: the speech has ${rawNegations} negation word(s) but the cleaned script has ${cleanedNegations}`,
     );
   }
-  return warnings.length ? { status: 'draft', beats, warnings } : { status: 'draft', beats };
+  return {
+    status: 'draft',
+    beats,
+    ...(warnings.length ? { warnings } : {}),
+    ...(dropped.length ? { dropped } : {}),
+  };
 }
 
 export interface ChatClient {
@@ -203,6 +222,7 @@ export async function runRewrite(
   root: string,
   chat: ChatFn = ollamaChat(DEFAULTS.ollamaModel, DEFAULTS.ollamaHost),
   release: () => Promise<void> = () => releaseOllamaModel(DEFAULTS.ollamaModel, DEFAULTS.ollamaHost),
+  report?: (fraction: number | null, detail?: string) => void,
 ): Promise<Script> {
   const p = projectPaths(root);
   const meta = await readJson(p.meta, ProjectMetaSchema);
@@ -214,6 +234,7 @@ export async function runRewrite(
       events,
       glossary: meta.glossary,
       chat,
+      onChunk: (done, total) => report?.(done / total, `part ${done} of ${total}`),
     });
     await writeJson(p.script, script);
     return script;

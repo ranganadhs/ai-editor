@@ -1,0 +1,135 @@
+import { describe, expect, it } from 'vitest';
+import { access, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DEFAULTS } from '../../src/config';
+import { planZoom, ZOOM_PRESETS } from '../../src/core/zoomplan';
+import { setProjectSettings } from '../../src/projects/settings';
+import { projectPaths } from '../../src/project/paths';
+import { readJson, writeJson } from '../../src/project/store';
+import { ProjectMetaSchema, STAGE_NAMES, type ProjectMeta, type RecEvent } from '../../src/project/types';
+import { runZoom } from '../../src/stages/zoom';
+import { resolveVoice } from '../../src/stages/voice';
+
+const exists = (path: string) => access(path).then(() => true, () => false);
+const baseMeta = (extra: Partial<ProjectMeta> = {}): ProjectMeta => ({
+  version: 1,
+  viewport: { width: 1920, height: 1080, dpr: 1 },
+  fps: 30,
+  srcDurationMs: 5000,
+  glossary: [],
+  stages: Object.fromEntries(STAGE_NAMES.map((s) => [s, { doneAt: 'x' }])),
+  ...extra,
+});
+const smallClick: RecEvent = { t: 1000, type: 'click', x: 100, y: 100, box: { x: 50, y: 80, w: 100, h: 40 }, selector: null, text: null };
+const vp = { width: 1920, height: 1080 };
+
+describe('ZOOM_PRESETS', () => {
+  it('match the design addendum', () => {
+    expect(ZOOM_PRESETS.subtle).toEqual({ maxScale: 1.8, holdMs: 1000 });
+    expect(ZOOM_PRESETS.balanced).toEqual({});
+    expect(ZOOM_PRESETS.punchy).toEqual({ maxScale: 3.0, holdMs: 2000, fallbackScale: 2.0 });
+  });
+
+  it('punchy zooms a click harder than balanced, and balanced harder than subtle', () => {
+    const scale = (o: object) => planZoom([smallClick], vp, o).keyframes[1].scale;
+    expect(scale(ZOOM_PRESETS.subtle)).toBe(1.8);
+    expect(scale(ZOOM_PRESETS.balanced)).toBe(2.5);
+    expect(scale(ZOOM_PRESETS.punchy)).toBe(3);
+  });
+
+  it('subtle holds the zoom for a shorter time than punchy', () => {
+    const span = (o: object) => {
+      const k = planZoom([smallClick], vp, o).keyframes;
+      return k[k.length - 1].t - k[1].t;
+    };
+    expect(span(ZOOM_PRESETS.subtle)).toBeLessThan(span(ZOOM_PRESETS.punchy));
+  });
+});
+
+describe('runZoom', () => {
+  it("uses the project's zoom strength", async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dp-zoomset-'));
+    const p = projectPaths(root);
+    await mkdir(join(root, 'raw'), { recursive: true });
+    await writeFile(p.events, JSON.stringify(smallClick) + '\n');
+    await writeJson(p.timeMap, { segments: [{ kind: 'gap', srcStart: 0, srcEnd: 5000, outStart: 0, outEnd: 5000, speed: 1, hold: 0 }], totalOutMs: 5000 });
+    await writeJson(p.meta, baseMeta());
+    expect((await runZoom(root)).keyframes[1].scale).toBe(2.5);
+    await writeJson(p.meta, baseMeta({ settings: { zoomStrength: 'punchy' } }));
+    expect((await runZoom(root)).keyframes[1].scale).toBe(3);
+  });
+});
+
+describe('resolveVoice', () => {
+  it('prefers the project voice and falls back to the configured one', () => {
+    expect(resolveVoice(baseMeta({ settings: { voice: 'af_bella' } }), DEFAULTS)).toBe('af_bella');
+    expect(resolveVoice(baseMeta(), DEFAULTS)).toBe(DEFAULTS.ttsVoice);
+  });
+});
+
+describe('setProjectSettings', () => {
+  async function project() {
+    const root = await mkdtemp(join(tmpdir(), 'dp-settings-'));
+    const p = projectPaths(root);
+    await writeJson(p.meta, baseMeta());
+    await writeJson(p.script, { status: 'approved', beats: [] });
+    await writeJson(p.timeMap, { segments: [], totalOutMs: 0 });
+    await writeJson(p.zoomPlan, { keyframes: [], crossfades: [] });
+    await mkdir(p.voiceDir, { recursive: true });
+    await writeFile(join(p.voiceDir, '0.wav'), 'x');
+    await mkdir(p.outDir, { recursive: true });
+    await writeFile(p.final, 'x');
+    return { root, p };
+  }
+
+  it('a changed zoom strength invalidates zoom and render only', async () => {
+    const { root, p } = await project();
+    const meta = await setProjectSettings(root, { zoomStrength: 'punchy' });
+    expect(meta.settings).toEqual({ zoomStrength: 'punchy' });
+    expect(await exists(p.zoomPlan)).toBe(false);
+    expect(await exists(p.final)).toBe(false);
+    expect(await exists(p.timeMap)).toBe(true);
+    expect(await exists(p.voiceDir)).toBe(true);
+    expect(Object.keys((await readJson(p.meta, ProjectMetaSchema)).stages).sort()).toEqual(['retime', 'rewrite', 'transcribe', 'voice']);
+  });
+
+  it('a changed voice invalidates voice and everything after it', async () => {
+    const { root, p } = await project();
+    await setProjectSettings(root, { voice: 'af_bella' });
+    expect(await exists(p.voiceDir)).toBe(false);
+    expect(await exists(p.timeMap)).toBe(false);
+    expect(await exists(p.script)).toBe(true);
+  });
+
+  it('an unchanged setting invalidates nothing', async () => {
+    const { root, p } = await project();
+    await setProjectSettings(root, { zoomStrength: 'punchy' });
+    await writeJson(p.zoomPlan, { keyframes: [], crossfades: [] });
+    await writeFile(p.final, 'x');
+    await setProjectSettings(root, { zoomStrength: 'punchy' });
+    expect(await exists(p.zoomPlan)).toBe(true);
+    expect(await exists(p.final)).toBe(true);
+  });
+
+  it('setting balanced when nothing was set is not a change', async () => {
+    const { root, p } = await project();
+    await setProjectSettings(root, { zoomStrength: 'balanced' });
+    expect(await exists(p.zoomPlan)).toBe(true);
+  });
+
+  it('merges with existing settings', async () => {
+    const { root } = await project();
+    await setProjectSettings(root, { zoomStrength: 'subtle' });
+    const meta = await setProjectSettings(root, { voice: 'af_bella' });
+    expect(meta.settings).toEqual({ zoomStrength: 'subtle', voice: 'af_bella' });
+  });
+
+  it('rejects an invalid value without touching project.json', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dp-set-bad-'));
+    const p = projectPaths(root);
+    await writeJson(p.meta, baseMeta());
+    await expect(setProjectSettings(root, { zoomStrength: 'extreme' } as never)).rejects.toThrow();
+    expect((await readJson(p.meta, ProjectMetaSchema)).settings?.zoomStrength).toBeUndefined();
+  });
+});
