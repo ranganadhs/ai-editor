@@ -6,8 +6,9 @@ export const RECORDER_DEFAULTS = {
   jpegQuality: 85,
   /** spike: scrolling gives ~54 fps; every 2nd frame (~27 fps of changes) halves disk use, assembler resamples to 30 fps */
   screencastEveryNthFrame: 2,
-  /** spike: emulate 1920x1080 and let Chromium scale the view; frames stay 1920x1080, page coordinates stay in 1920 space */
-  viewportStrategy: 'emulate-scale' as 'emulate-scale' | 'resize-view',
+  /** Task 9 finding: the recorded viewport is the on-screen view at 1:1. Scaling a bigger emulated viewport into a smaller view
+   *  makes the screencast contain the shrunken page (margins, wrong coordinates), so the viewport always equals the view. */
+  viewportStrategy: 'match-view' as 'match-view',
   /** spike: a preload in sub-frames sees cross-origin iframe clicks (frame-relative coordinates) */
   iframeStrategy: 'subframe-preload' as 'subframe-preload' | 'point-only',
   /** spike: page, main-process and frame clocks agree within ~20 ms */

@@ -11,7 +11,8 @@
     "cli": "tsx src/cli.ts",
     "typecheck": "tsc --noEmit",
     "fixture": "tsx scripts/make-fixture.ts fixtures/generated/acme-demo",
-    "build:render": "tsx scripts/build-render.ts"
+    "build:render": "tsx scripts/build-render.ts",
+    "build:recorder": "tsx scripts/build-recorder.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

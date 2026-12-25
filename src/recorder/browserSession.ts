@@ -29,8 +29,10 @@ type Rect = { x: number; y: number; width: number; height: number };
 
 export class BrowserSession implements FrameSource, PageEventSource {
   readonly view: WebContentsView;
-  /** Display scale of the emulated viewport inside the view (synthetic input must be multiplied by it). */
-  readonly scale: number;
+  /** The recorded viewport is exactly the on-screen view (even numbers, 1:1). Frames, clicks and boxes all share it. */
+  readonly viewport: { width: number; height: number };
+  /** Kept for callers that convert CSS pixels to input pixels; always 1 because the view is not scaled. */
+  readonly scale = 1;
   private frameCb: ((epochMs: number, jpeg: Buffer) => void) | null = null;
   private eventCb: ((e: RawPageEvent) => void) | null = null;
   private navCb: ((url: string, epochMs: number) => void) | null = null;
@@ -41,7 +43,7 @@ export class BrowserSession implements FrameSource, PageEventSource {
 
   constructor(
     private readonly win: BaseWindow,
-    private readonly opts: { preloadPath: string; viewport: { width: number; height: number }; bounds: Rect; config?: RecorderConfig },
+    private readonly opts: { preloadPath: string; bounds: Rect; config?: RecorderConfig },
   ) {
     const config = opts.config ?? RECORDER_DEFAULTS;
     this.view = new WebContentsView({
@@ -54,7 +56,8 @@ export class BrowserSession implements FrameSource, PageEventSource {
         backgroundThrottling: false,
       },
     });
-    this.scale = Math.min(opts.bounds.width / opts.viewport.width, opts.bounds.height / opts.viewport.height);
+    const even = (n: number) => Math.max(2, Math.floor(n / 2) * 2);
+    this.viewport = { width: even(opts.bounds.width), height: even(opts.bounds.height) };
     win.contentView.addChildView(this.view);
     this.view.setBounds(opts.bounds);
 
@@ -120,13 +123,28 @@ export class BrowserSession implements FrameSource, PageEventSource {
     this.view.webContents.reload();
   }
 
-  private send(method: string, params: Record<string, unknown> = {}): Promise<any> {
-    return this.view.webContents.debugger.sendCommand(method, params);
+  /** DevTools command that fails loudly instead of hanging (a view with no committed page never answers). */
+  private send(method: string, params: Record<string, unknown> = {}, timeoutMs = 8000): Promise<any> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`the browser did not answer "${method}" within ${timeoutMs / 1000} s`)), timeoutMs);
+      this.view.webContents.debugger.sendCommand(method, params).then(
+        (r) => {
+          clearTimeout(timer);
+          resolve(r);
+        },
+        (e) => {
+          clearTimeout(timer);
+          reject(e);
+        },
+      );
+    });
   }
 
   async start(): Promise<void> {
     const dbg = this.view.webContents.debugger;
     const config = this.opts.config ?? RECORDER_DEFAULTS;
+    // DevTools only answers once the view has committed a first page (found by the harness; see the Task 9 ledger note)
+    if (!this.view.webContents.getURL()) await this.view.webContents.loadURL('about:blank');
     if (!dbg.isAttached()) dbg.attach('1.3');
     dbg.on('message', (_e, method, params) => {
       if (method === 'Page.screencastFrame') {
@@ -138,10 +156,10 @@ export class BrowserSession implements FrameSource, PageEventSource {
       }
     });
     await this.send('Page.enable');
-    const { width, height } = this.opts.viewport;
-    if (config.viewportStrategy === 'emulate-scale') {
-      await this.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false, scale: this.scale });
-    }
+    const { width, height } = this.viewport;
+    // pin device pixels to CSS pixels (a Retina screen would otherwise send 2x frames); no `scale`: a scaled view
+    // makes the screencast contain the shrunken page, which no longer matches the logged coordinates
+    await this.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
     await this.send('Page.startScreencast', {
       format: 'jpeg',
       quality: config.jpegQuality,
