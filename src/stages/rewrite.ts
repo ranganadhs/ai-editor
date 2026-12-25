@@ -102,6 +102,7 @@ export async function rewriteScript(args: {
   glossary: GlossaryEntry[];
   chat: ChatFn;
   chunkSize?: number;
+  onChunk?: (done: number, total: number) => void;
 }): Promise<Script> {
   const { utterances, events, glossary, chat } = args;
   const chunkSize = args.chunkSize ?? CHUNK_SIZE;
@@ -125,6 +126,7 @@ export async function rewriteScript(args: {
     }
     if (result) result.forEach((text, id) => llmText.set(id, text));
     else slice.forEach((u) => fallbackIds.add(u.id));
+    args.onChunk?.(Math.floor(i / chunkSize) + 1, Math.ceil(utterances.length / chunkSize));
   }
 
   // the model may move words between neighbouring utterances, so check against everything said and clicked
@@ -206,6 +208,7 @@ export async function runRewrite(
   root: string,
   chat: ChatFn = ollamaChat(DEFAULTS.ollamaModel, DEFAULTS.ollamaHost),
   release: () => Promise<void> = () => releaseOllamaModel(DEFAULTS.ollamaModel, DEFAULTS.ollamaHost),
+  report?: (fraction: number | null, detail?: string) => void,
 ): Promise<Script> {
   const p = projectPaths(root);
   const meta = await readJson(p.meta, ProjectMetaSchema);
@@ -217,6 +220,7 @@ export async function runRewrite(
       events,
       glossary: meta.glossary,
       chat,
+      onChunk: (done, total) => report?.(done / total, `part ${done} of ${total}`),
     });
     await writeJson(p.script, script);
     return script;

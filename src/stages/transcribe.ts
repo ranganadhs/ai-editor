@@ -44,6 +44,12 @@ export function parseWhisperJson(json: unknown): Word[] {
   return words;
 }
 
+/** `whisper_print_progress_callback: progress =  45%` -> 0.45 */
+export function parseWhisperProgress(line: string): number | null {
+  const m = line.match(/progress\s*=\s*(\d+)%/);
+  return m ? Number(m[1]) / 100 : null;
+}
+
 export function glossaryPrompt(glossary: GlossaryEntry[]): string {
   return glossary.length ? `${glossary.map((g) => g.term).join(', ')}.` : '';
 }
@@ -52,6 +58,7 @@ export async function runTranscribe(
   root: string,
   run: typeof runCommand = runCommand,
   cfg: Config = DEFAULTS,
+  report?: (fraction: number | null, detail?: string) => void,
 ): Promise<Transcript> {
   const p = projectPaths(root);
   const meta = await readJson(p.meta, ProjectMetaSchema);
@@ -63,17 +70,29 @@ export async function runTranscribe(
 
   const model = resolve(cfg.whisperModel);
   const prompt = glossaryPrompt(meta.glossary);
-  const args = ['-m', model, '-f', p.audio16k, '-l', 'en', '-ml', '1', '-sow', '-ojf', '-of', p.whisperOut];
+  const args = ['-m', model, '-f', p.audio16k, '-l', 'en', '-ml', '1', '-sow', '-ojf', '-pp', '-of', p.whisperOut];
   if (prompt) args.push('--prompt', prompt);
   if (!existsSync(model)) {
     throw new Error(`whisper model missing at ${model}; run: bash ${FETCH_MODELS} whisper`);
   }
-  const w = await run('whisper-cli', args);
+  let pending = '';
+  const w = await run('whisper-cli', args, {
+    onStderr: (chunk) => {
+      pending += chunk;
+      const lines = pending.split(/[\r\n]+/);
+      pending = lines.pop() ?? '';
+      for (const line of lines) {
+        const f = parseWhisperProgress(line);
+        if (f !== null) report?.(f, 'listening');
+      }
+    },
+  });
   if (w.code === 127) throw new Error('whisper-cli not found; install it with: brew install whisper-cpp');
   if (w.code !== 0) throw new Error(`whisper-cli failed (${w.code}): ${w.stderr.trim().split('\n').slice(-3).join(' ')}`);
 
   const words = parseWhisperJson(JSON.parse(await readFile(`${p.whisperOut}.json`, 'utf8')));
   const transcript: Transcript = { words };
   await writeJson(p.transcript, transcript);
+  report?.(1, 'done');
   return transcript;
 }

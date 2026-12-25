@@ -41,7 +41,11 @@ export function wavDurationMs(buf: Buffer): number {
   throw new Error('wav file has no data chunk');
 }
 
-export async function runVoice(root: string, cfg: Config = DEFAULTS): Promise<VoiceManifest> {
+export async function runVoice(
+  root: string,
+  cfg: Config = DEFAULTS,
+  report?: (fraction: number | null, detail?: string) => void,
+): Promise<VoiceManifest> {
   const p = projectPaths(root);
   const script = await readJson(p.script, ScriptSchema);
   if (script.status !== 'approved') {
@@ -80,13 +84,14 @@ export async function runVoice(root: string, cfg: Config = DEFAULTS): Promise<Vo
   const manifest: VoiceManifest = { beats: [] };
   try {
     await nextJson(); // {"ready": true}
-    for (const beat of script.beats) {
+    for (const [i, beat] of script.beats.entries()) {
       const file = `${beat.id}.wav`;
       const out = join(p.voiceDir, file);
       child.stdin.write(JSON.stringify({ id: beat.id, text: applyPronunciation(beat.text, meta.glossary), out }) + '\n');
       const reply = await nextJson();
       if (!reply.ok) throw new Error(`TTS failed for beat ${beat.id}: ${reply.error}`);
       manifest.beats.push({ id: beat.id, file, durationMs: wavDurationMs(await readFile(out)) });
+      report?.((i + 1) / script.beats.length, `line ${i + 1} of ${script.beats.length}`);
     }
   } finally {
     child.stdin.end();

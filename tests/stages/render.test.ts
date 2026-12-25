@@ -14,7 +14,19 @@ import { readEvents, readJson, writeJson } from '../../src/project/store';
 import { ProjectMetaSchema, type Beat, type VoiceManifest } from '../../src/project/types';
 import { buildRender } from '../../scripts/build-render';
 import { PKG_ROOT } from '../../src/config';
-import { runRender } from '../../src/stages/render';
+import { parseRenderProgress, runRender } from '../../src/stages/render';
+
+describe('parseRenderProgress', () => {
+  it.each([
+    ['PROGRESS 120 360', 120 / 360],
+    ['PROGRESS 360 360', 1],
+    ['PROGRESS 0 0', null],
+    ['PROGRESS x y', null],
+    ['something else', null],
+  ])('%s -> %s', (line, expected) => {
+    expect(parseRenderProgress(line)).toBe(expected);
+  });
+});
 
 describe.skipIf(!process.env.RUN_INTEGRATION)('runRender (integration)', () => {
   it('renders the fixture with tone narration into a valid mp4', async () => {
@@ -48,8 +60,14 @@ describe.skipIf(!process.env.RUN_INTEGRATION)('runRender (integration)', () => {
     await writeJson(p.timeMap, timeMap);
     await writeJson(p.zoomPlan, zoomPlan);
 
-    const out = await runRender(root);
+    const progress: number[] = [];
+    const out = await runRender(root, (f) => {
+      if (f !== null) progress.push(f);
+    });
     await expect(access(`${out.replace(/\.mp4$/, '')}.partial.mp4`)).rejects.toThrow(); // no temp file left behind
+    expect(progress.length).toBeGreaterThan(0);
+    progress.slice(1).forEach((f, i) => expect(f).toBeGreaterThanOrEqual(progress[i]));
+    expect(progress.at(-1)).toBe(1);
     const info = await probe(out);
     expect(info).toMatchObject({ width: 1280, height: 720, videoCodec: 'h264', hasAudio: true });
     expect(Math.abs(info.durationMs - timeMap.totalOutMs)).toBeLessThanOrEqual(150);

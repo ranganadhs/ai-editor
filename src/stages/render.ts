@@ -23,7 +23,14 @@ function electronBinary(): string {
   }
 }
 
-export async function runRender(root: string): Promise<string> {
+/** `PROGRESS 120 360` -> 0.333 */
+export function parseRenderProgress(line: string): number | null {
+  const m = line.match(/^PROGRESS (\d+) (\d+)$/);
+  if (!m || Number(m[2]) === 0) return null;
+  return Number(m[1]) / Number(m[2]);
+}
+
+export async function runRender(root: string, report?: (fraction: number | null, detail?: string) => void): Promise<string> {
   const p = projectPaths(root);
   const meta = await readJson(p.meta, ProjectMetaSchema);
   const timeMap = await readJson(p.timeMap, TimeMapSchema);
@@ -63,7 +70,17 @@ export async function runRender(root: string): Promise<string> {
     { stdio: ['ignore', 'ignore', 'pipe'] },
   );
   let stderr = '';
-  child.stderr.on('data', (d) => (stderr += d));
+  let pending = '';
+  child.stderr.on('data', (d) => {
+    stderr += d;
+    pending += String(d);
+    const lines = pending.split(/[\r\n]+/);
+    pending = lines.pop() ?? '';
+    for (const line of lines) {
+      const f = parseRenderProgress(line);
+      if (f !== null) report?.(f, 'rendering frames');
+    }
+  });
   const code: number = await new Promise((res) => {
     child.on('error', (err) => {
       stderr += `could not start electron: ${err.message}`;

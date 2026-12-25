@@ -2,15 +2,11 @@ import { parseArgs } from 'node:util';
 import { DEFAULTS } from './config';
 import { checkTools } from './doctor';
 import { runCommand } from './lib/exec';
-import { runPipeline, STAGES, type StageFns } from './pipeline';
+import { realStageFns } from './engine/stages';
+import { runPipeline, STAGES } from './pipeline';
 import { STAGE_NAMES, type StageName } from './project/types';
-import { approveScript, runRewrite } from './stages/rewrite';
-import { runRender } from './stages/render';
-import { runRetime } from './stages/retime';
+import { approveScript } from './stages/rewrite';
 import { recoverProject } from './recorder/recorder';
-import { runTranscribe } from './stages/transcribe';
-import { runVoice } from './stages/voice';
-import { runZoom } from './stages/zoom';
 
 const USAGE = `usage:
   ai-editor doctor
@@ -18,21 +14,6 @@ const USAGE = `usage:
   ai-editor approve <project>
   ai-editor recover <project-folder>   rebuild a recording that was interrupted
 stages: ${STAGE_NAMES.join(', ')}`;
-
-const realStages = (onStart: (s: StageName) => void): StageFns => {
-  const wrap = (name: StageName, fn: (root: string) => Promise<unknown>) => async (root: string) => {
-    onStart(name);
-    return fn(root);
-  };
-  return {
-    transcribe: wrap('transcribe', (r) => runTranscribe(r)),
-    rewrite: wrap('rewrite', (r) => runRewrite(r)),
-    voice: wrap('voice', (r) => runVoice(r)),
-    retime: wrap('retime', runRetime),
-    zoom: wrap('zoom', runZoom),
-    render: wrap('render', runRender),
-  };
-};
 
 async function main(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
@@ -57,7 +38,10 @@ async function main(argv: string[]): Promise<number> {
       const result = await runPipeline(
         root,
         { from: values.from as StageName | undefined, auto: values.auto },
-        realStages((s) => console.log(`[${STAGES.indexOf(s) + 1}/${STAGES.length}] ${s}...`)),
+        realStageFns,
+        (e) => {
+          if (e.type === 'stage-start') console.log(`[${STAGES.indexOf(e.stage) + 1}/${STAGES.length}] ${e.stage}...`);
+        },
       );
       if (result.stoppedForReview) {
         if (result.reviewKind === 'transcript') {

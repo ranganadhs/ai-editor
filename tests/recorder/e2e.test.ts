@@ -74,8 +74,11 @@ describe.skipIf(!process.env.RUN_INTEGRATION)('recorder end to end (real Electro
     expect((await probe(p.mic)).hasAudio).toBe(true);
 
     // the picture must line up with the logged coordinates: the button (x 100..300, y 100..160) is where the log says
+    // sampled shortly before the logged click: the page cannot be clicked before it has loaded and painted, so this
+    // stays correct however slow the machine is (a fixed 1.0 s sample failed once under heavy load)
+    const sampleAt = String(Math.max(0.2, ((click?.t ?? 1200) - 200) / 1000));
     const rgbAt = (xs: number[], y: number): number[] => {
-      const buf = execFileSync('ffmpeg', ['-v', 'error', '-ss', '1.0', '-i', p.video, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { maxBuffer: 50_000_000 });
+      const buf = execFileSync('ffmpeg', ['-v', 'error', '-ss', sampleAt, '-i', p.video, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { maxBuffer: 50_000_000 });
       return xs.map((x) => buf[(y * video.width + x) * 3]);
     };
     const [leftOutside, insideNearLeft, insideNearRight, rightOutside] = rgbAt([92, 106, 294, 308], 130);

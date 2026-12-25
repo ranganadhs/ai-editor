@@ -6,25 +6,14 @@ import { makeFixture } from '../scripts/make-fixture';
 import { srcToOut } from '../src/core/timemap';
 import { runCommand } from '../src/lib/exec';
 import { probe } from '../src/lib/ffmpeg';
-import { runPipeline, STAGES, type StageFns } from '../src/pipeline';
+import { realStageFns } from '../src/engine/stages';
+import { runPipeline, type StageFns } from '../src/pipeline';
 import { projectPaths } from '../src/project/paths';
 import { readEvents, readJson, writeJson } from '../src/project/store';
 import { ScriptSchema, TimeMapSchema, ZoomPlanSchema, type Script, type StageName } from '../src/project/types';
-import { approveScript, runRewrite } from '../src/stages/rewrite';
-import { runRender } from '../src/stages/render';
-import { runRetime } from '../src/stages/retime';
-import { runTranscribe } from '../src/stages/transcribe';
-import { runVoice } from '../src/stages/voice';
-import { runZoom } from '../src/stages/zoom';
+import { approveScript } from '../src/stages/rewrite';
 
-const realFns: StageFns = {
-  transcribe: (r) => runTranscribe(r),
-  rewrite: (r) => runRewrite(r),
-  voice: (r) => runVoice(r),
-  retime: runRetime,
-  zoom: runZoom,
-  render: runRender,
-};
+const realFns: StageFns = realStageFns;
 
 describe.skipIf(!process.env.RUN_INTEGRATION)('end to end (ffmpeg + electron)', () => {
   it('a recording with no events still renders, with no zooms (Review Focus 1)', async () => {

@@ -1,3 +1,4 @@
+import type { PipelineEvent, StageFn } from './engine/events';
 import { projectPaths } from './project/paths';
 import { readJson, writeJson } from './project/store';
 import { ProjectMetaSchema, ScriptSchema, STAGE_NAMES, TranscriptSchema, type StageName } from './project/types';
@@ -5,7 +6,7 @@ import { unsureGroups, DEFAULT_UNSURE_THRESHOLD } from './review/transcript';
 import { approveScript } from './stages/rewrite';
 
 export const STAGES: readonly StageName[] = STAGE_NAMES;
-export type StageFns = Record<StageName, (root: string) => Promise<unknown>>;
+export type StageFns = Record<StageName, StageFn>;
 
 export interface PipelineResult {
   stoppedForReview: boolean;
@@ -41,27 +42,48 @@ export async function runPipeline(
   root: string,
   opts: { from?: StageName; auto?: boolean; confidenceThreshold?: number },
   fns: StageFns,
+  onEvent?: (e: PipelineEvent) => void,
 ): Promise<PipelineResult> {
   const p = projectPaths(root);
   const ran: StageName[] = [];
+  // a faulty listener must never stop the pipeline
+  const emit = (e: PipelineEvent) => {
+    try {
+      onEvent?.(e);
+    } catch {
+      /* ignored */
+    }
+  };
+  const stop = (r: PipelineResult & { reviewKind: 'transcript' | 'script'; reviewPath: string }) => {
+    emit({ type: 'stopped-for-review', kind: r.reviewKind, path: r.reviewPath });
+    return r;
+  };
   const start = opts.from ? STAGES.indexOf(opts.from) : 0;
   for (const stage of STAGES.slice(start)) {
+    emit({ type: 'stage-start', stage });
+    const t0 = Date.now();
     try {
-      await fns[stage](root);
+      await fns[stage](root, { report: (fraction, detail) => emit({ type: 'stage-progress', stage, fraction, detail }) });
     } catch (e) {
-      throw new Error(`stage '${stage}' failed: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
+      const message = e instanceof Error ? e.message : String(e);
+      emit({ type: 'error', stage, message });
+      throw new Error(`stage '${stage}' failed: ${message}`, { cause: e });
     }
     ran.push(stage);
     await recordStage(p.meta, stage);
+    emit({ type: 'stage-done', stage, ms: Date.now() - t0 });
     if (stage === 'transcribe') {
       // the transcript is always shown for review; `auto` skips it only when no word is in doubt
       const transcript = await readJson(p.transcript, TranscriptSchema);
       const unsure = unsureGroups(transcript, opts.confidenceThreshold ?? DEFAULT_UNSURE_THRESHOLD).length;
-      if (!opts.auto || unsure > 0) return { stoppedForReview: true, reviewKind: 'transcript', ran, reviewPath: p.transcript };
+      if (!opts.auto || unsure > 0) {
+        return stop({ stoppedForReview: true, reviewKind: 'transcript', ran, reviewPath: p.transcript });
+      }
     }
     if (stage === 'rewrite' && (await needsReview(root, !!opts.auto))) {
-      return { stoppedForReview: true, reviewKind: 'script', ran, reviewPath: p.script };
+      return stop({ stoppedForReview: true, reviewKind: 'script', ran, reviewPath: p.script });
     }
   }
+  emit({ type: 'done', ran });
   return { stoppedForReview: false, ran };
 }

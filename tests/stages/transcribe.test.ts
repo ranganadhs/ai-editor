@@ -3,7 +3,7 @@ import { makeFixture } from '../../scripts/make-fixture';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { glossaryPrompt, parseWhisperJson, runTranscribe, wordConfidence } from '../../src/stages/transcribe';
+import { glossaryPrompt, parseWhisperJson, parseWhisperProgress, runTranscribe, wordConfidence } from '../../src/stages/transcribe';
 import { DEFAULTS } from '../../src/config';
 import { projectPaths } from '../../src/project/paths';
 import { writeJson } from '../../src/project/store';
@@ -89,6 +89,18 @@ describe('parseWhisperJson confidence', () => {
   });
 });
 
+describe('parseWhisperProgress', () => {
+  it.each([
+    ['whisper_print_progress_callback: progress =  45%', 0.45],
+    ['whisper_print_progress_callback: progress = 100%', 1],
+    ['whisper_print_progress_callback: progress =   5%', 0.05],
+    ['whisper_init_state: kv self size = 1 MB', null],
+    ['', null],
+  ])('%s -> %s', (line, expected) => {
+    expect(parseWhisperProgress(line)).toBe(expected);
+  });
+});
+
 describe('glossaryPrompt', () => {
   it('joins terms with commas and ends with a period', () => {
     expect(glossaryPrompt([{ term: 'Acme Dashboard' }, { term: 'Gradebook', spoken: 'Grade book' }])).toBe(
@@ -146,7 +158,7 @@ describe('runTranscribe', () => {
     const t = await runTranscribe(root, run, cfg);
     expect(t.words).toEqual([{ text: 'Hello', start: 0, end: 400 }]);
     const w = calls.find((c) => c.cmd === 'whisper-cli')!.args;
-    expect(w).toEqual(expect.arrayContaining(['-l', 'en', '-ml', '1', '-sow', '-ojf']));
+    expect(w).toEqual(expect.arrayContaining(['-l', 'en', '-ml', '1', '-sow', '-ojf', '-pp']));
     expect(w[w.indexOf('--prompt') + 1]).toBe('Acme Dashboard.');
     expect(JSON.parse(await readFile(p.transcript, 'utf8'))).toEqual(t);
   });
@@ -161,5 +173,18 @@ describe.skipIf(!process.env.RUN_INTEGRATION)('runTranscribe (integration, real 
     t.words.slice(1).forEach((w, i) => expect(w.start).toBeGreaterThanOrEqual(t.words[i].start));
     expect(t.words.map((w) => w.text.toLowerCase()).join(' ')).toContain('student');
     expect(t.words.every((w) => w.confidence !== undefined && w.confidence > 0 && w.confidence <= 1)).toBe(true);
+  }, 180_000);
+
+  it('real whisper reports progress values between 0 and 1 (integration)', async () => {
+    if (!process.env.RUN_INTEGRATION) return;
+    const root = await mkdtemp(join(tmpdir(), 'dp-transcribe-prog-'));
+    await makeFixture(root);
+    const seen: number[] = [];
+    await runTranscribe(root, undefined, undefined, (f) => {
+      if (f !== null) seen.push(f);
+    });
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((f) => f >= 0 && f <= 1)).toBe(true);
+    expect(seen.at(-1)).toBe(1);
   }, 180_000);
 });
