@@ -24,26 +24,29 @@ export interface Utterance {
 
 export type ChatFn = (req: { system: string; user: string; schema: object }) => Promise<string>;
 
+/** Groups word indexes into lines: a pause longer than `pauseMs`, or `maxWords` words, starts a new line. */
+export function groupWordIndexes(words: Word[], pauseMs = 700, maxWords = 30): number[][] {
+  const groups: number[][] = [];
+  let current: number[] = [];
+  words.forEach((w, i) => {
+    const last = current.length ? words[current[current.length - 1]] : null;
+    if (last && (w.start - last.end > pauseMs || current.length >= maxWords)) {
+      groups.push(current);
+      current = [];
+    }
+    current.push(i);
+  });
+  if (current.length) groups.push(current);
+  return groups;
+}
+
 export function parseUtterances(words: Word[], pauseMs = 700, maxWords = 30): Utterance[] {
-  const out: Utterance[] = [];
-  let group: Word[] = [];
-  const flush = () => {
-    if (!group.length) return;
-    out.push({
-      id: out.length,
-      srcStart: group[0].start,
-      srcEnd: group[group.length - 1].end,
-      text: group.map((w) => w.text).join(' '),
-    });
-    group = [];
-  };
-  for (const w of words) {
-    const last = group[group.length - 1];
-    if (last && (w.start - last.end > pauseMs || group.length >= maxWords)) flush();
-    group.push(w);
-  }
-  flush();
-  return out;
+  return groupWordIndexes(words, pauseMs, maxWords).map((idx, id) => ({
+    id,
+    srcStart: words[idx[0]].start,
+    srcEnd: words[idx[idx.length - 1]].end,
+    text: idx.map((i) => words[i].text).join(' '),
+  }));
 }
 
 export function eventContext(u: Utterance, events: RecEvent[]): string[] {
