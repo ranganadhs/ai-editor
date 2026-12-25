@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ensureMicAccess, finalizeMic, micFilterArgs } from '../../src/recorder/audio';
+import { describeMicError, ensureMicAccess, finalizeMic, micFilterArgs } from '../../src/recorder/audio';
 import { runCommand } from '../../src/lib/exec';
 import { probe } from '../../src/lib/ffmpeg';
 
@@ -55,6 +55,18 @@ describe('ensureMicAccess', () => {
     const s = sp('unknown', true);
     expect(await ensureMicAccess(s)).toEqual({ ok: true });
     expect(s.calls).toEqual(['ask']);
+  });
+});
+
+describe('describeMicError', () => {
+  it('no input device says what to do', () => {
+    expect(describeMicError('NotFoundError: Requested device not found')).toMatch(/No microphone was found.*System Settings → Sound → Input/s);
+  });
+  it('a permission error points at Privacy & Security', () => {
+    expect(describeMicError('NotAllowedError: Permission denied')).toMatch(/System Settings.*Privacy & Security.*Microphone/s);
+  });
+  it('anything else keeps the original text', () => {
+    expect(describeMicError('NotReadableError: Could not start audio source')).toBe('Could not use the microphone: NotReadableError: Could not start audio source');
   });
 });
 

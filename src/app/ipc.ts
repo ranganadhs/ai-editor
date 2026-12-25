@@ -20,4 +20,5 @@ export interface StopReply {
   root: string;
   srcDurationMs: number;
   command: string;
+  warnings: string[];
 }

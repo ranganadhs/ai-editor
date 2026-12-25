@@ -1,5 +1,5 @@
 import { BrowserWindow, ipcMain } from 'electron';
-import type { AudioSource } from './audio';
+import { describeMicError, type AudioSource } from './audio';
 
 /** Main-process side of microphone capture: a hidden window that runs MediaRecorder (audio-renderer.ts). */
 export class ElectronAudioSource implements AudioSource {
@@ -38,7 +38,7 @@ export class ElectronAudioSource implements AudioSource {
       ipcMain.on('rec:audio-failed', (e, message: string) => {
         if (!mine(e)) return;
         clearTimeout(timer);
-        reject(new Error(`could not use the microphone: ${message}`));
+        reject(new Error(describeMicError(message)));
       });
     });
     ipcMain.on('rec:audio-chunk', (e, buf: ArrayBuffer) => {

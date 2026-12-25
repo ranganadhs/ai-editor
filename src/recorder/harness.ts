@@ -3,6 +3,7 @@ import { app, BaseWindow } from 'electron';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { applyRecorderSwitches, BrowserSession, type Notice } from './browserSession';
+import { ElectronAudioSource } from './audio-electron';
 import { Recorder } from './recorder';
 import { ToneAudio } from './toneAudio';
 
@@ -18,6 +19,12 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const log = (m: string) => process.env.HARNESS_DEBUG && console.error(`[harness ${Date.now() % 100000}] ${m}`);
 
 applyRecorderSwitches(app);
+const realMic = scenario === 'realmic';
+if (realMic) {
+  // Chromium's built-in fake microphone: exercises the real MediaRecorder path without a person
+  app.commandLine.appendSwitch('use-fake-device-for-media-stream');
+  app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
+}
 app.dock?.hide();
 setTimeout(() => {
   console.error('harness watchdog: scenario took longer than 90 s');
@@ -35,14 +42,18 @@ app
     const viewport = session.viewport;
     const notices: Notice[] = [];
     session.onNotice((n) => notices.push(n));
-    const recorder = new Recorder({
-      baseDir: out,
-      frames: session,
-      events: session,
-      nav: session,
-      audio: new ToneAudio(),
-      config: { viewport },
-    });
+    const makeRecorder = () =>
+      new Recorder({
+        baseDir: out,
+        frames: session,
+        events: session,
+        nav: session,
+        audio: realMic
+          ? new ElectronAudioSource({ preloadPath: join(__dirname, 'audio-preload.cjs'), htmlPath: join(__dirname, 'audio.html') })
+          : new ToneAudio(),
+        config: { viewport, keepRawFrames: scenario === 'twice' },
+      });
+    const recorder = makeRecorder();
     win.show();
     app.focus({ steal: true });
 
@@ -73,6 +84,28 @@ app
       );
 
     const page: Record<string, unknown> = {};
+
+    if (scenario === 'twice') {
+      // two recordings in one app session must not interfere with each other
+      const roots: string[] = [];
+      await session.loadURL(url('page-a.html'));
+      for (let take = 1; take <= 2; take++) {
+        const rec = makeRecorder();
+        await rec.start({ name: `take${take}` });
+        for (let i = 0; i < 6; i++) {
+          await wheel(600, 500, 120);
+          await sleep(150);
+        }
+        roots.push((await rec.stop()).root);
+        await evalJs('window.scrollTo(0,0)');
+        await sleep(300);
+      }
+      session.dispose();
+      console.log('RESULT ' + JSON.stringify({ root: roots[0], elapsedMs: 0, notices, page: { roots } }));
+      app.exit(0);
+      return;
+    }
+
     const t0 = Date.now();
     log('starting recorder');
     await recorder.start({ name: scenario });
@@ -117,6 +150,27 @@ app
       page.innerButtonRect = { x: f.x + 20, y: f.y + 30, width: 120, height: 44 };
       await click(f.x + 20 + 60, f.y + 30 + 22);
       await sleep(800);
+    } else if (scenario === 'spa') {
+      await session.loadURL(url('page-spa.html'));
+      await sleep(600);
+      await click(180, 125); // runs history.pushState: the page URL changes without a navigation
+      await click(250, 220);
+      await dbg.sendCommand('Input.insertText', { text: 'abc' });
+      await sleep(1900);
+      for (let i = 0; i < 3; i++) {
+        await wheel(600, 500, 200);
+        await sleep(160);
+      }
+      await sleep(500);
+    } else if (scenario === 'blankpopup') {
+      await session.loadURL(url('page-blank-popup.html'));
+      await sleep(600);
+      await click(200, 125);
+      await sleep(1000);
+      page.url = wc.getURL();
+    } else if (scenario === 'realmic') {
+      await session.loadURL(url('page-a.html'));
+      await sleep(2600);
     } else {
       throw new Error(`unknown scenario ${scenario}`);
     }

@@ -27,6 +27,15 @@ export async function ensureMicAccess(sp: MediaAccess): Promise<MicAccessResult>
   return granted ? { ok: true } : { ok: false, message: `Microphone access was refused. ${WHERE}` };
 }
 
+/** Turns the browser's raw "Name: message" microphone error into something a person can act on. */
+export function describeMicError(raw: string): string {
+  if (/^NotFoundError|DevicesNotFound|Requested device not found/i.test(raw)) {
+    return 'No microphone was found. Plug one in or choose an input in System Settings → Sound → Input, then try again.';
+  }
+  if (/^NotAllowedError|PermissionDenied|Permission denied/i.test(raw)) return `Microphone access is turned off. ${WHERE}`;
+  return `Could not use the microphone: ${raw}`;
+}
+
 /** ffmpeg options (placed after `-i`) that line the microphone up with the start of the recording. */
 export function micFilterArgs(offsetMs: number): string[] {
   const tail = ['-ar', '16000', '-ac', '1', '-sample_fmt', 's16'];

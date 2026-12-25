@@ -1,7 +1,7 @@
 // Plain DOM for the developer window. Plan 3 replaces this with the designed React screens.
 interface Api {
   start(o: { url: string; name: string }): Promise<{ root: string }>;
-  stop(): Promise<{ root: string; srcDurationMs: number; command: string }>;
+  stop(): Promise<{ root: string; srcDurationMs: number; command: string; warnings: string[] }>;
   status(): Promise<{ running: boolean; elapsedMs: number; counts: { clicks: number; typing: number; pages: number } }>;
   go(url: string): Promise<void>;
   back(): Promise<void>;
@@ -37,7 +37,7 @@ async function refresh() {
   $('#counts').textContent = `${s.counts.clicks} clicks · ${s.counts.typing} typing · ${s.counts.pages} page changes`;
 }
 
-function showResult(r: { root: string; srcDurationMs: number; command: string }) {
+function showResult(r: { root: string; srcDurationMs: number; command: string; warnings: string[] }) {
   const box = $('#result');
   box.hidden = false;
   box.dataset.root = r.root;
@@ -49,7 +49,13 @@ function showResult(r: { root: string; srcDurationMs: number; command: string })
   const reveal = document.createElement('button');
   reveal.textContent = 'Show in Finder';
   reveal.onclick = () => void api.reveal(r.root);
-  box.append(title, code, reveal);
+  const warn = r.warnings.map((w) => {
+    const d = document.createElement('div');
+    d.style.color = 'var(--warn)';
+    d.textContent = w;
+    return d;
+  });
+  box.append(title, ...warn, code, reveal);
 }
 
 record.onclick = async () => {

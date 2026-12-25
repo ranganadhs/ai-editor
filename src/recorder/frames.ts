@@ -12,6 +12,7 @@ export interface FrameRef {
 export class FrameRecorder {
   private readonly refs: FrameRef[] = [];
   private chain: Promise<void> = Promise.resolve();
+  private firstError: Error | null = null;
 
   constructor(
     private readonly rawDir: string,
@@ -32,16 +33,22 @@ export class FrameRecorder {
       file: `frames/${String(this.refs.length + 1).padStart(6, '0')}.jpg`,
     };
     this.refs.push(ref);
-    this.chain = this.chain.then(async () => {
-      await mkdir(join(this.rawDir, 'frames'), { recursive: true });
-      await writeFile(join(this.rawDir, ref.file), jpeg);
-      await appendFile(join(this.rawDir, 'frames.jsonl'), JSON.stringify(ref) + '\n');
-    });
+    this.chain = this.chain
+      .then(async () => {
+        await mkdir(join(this.rawDir, 'frames'), { recursive: true });
+        await writeFile(join(this.rawDir, ref.file), jpeg);
+        await appendFile(join(this.rawDir, 'frames.jsonl'), JSON.stringify(ref) + '\n');
+      })
+      .catch((e) => {
+        this.firstError ??= e as Error;
+      });
     return this.chain;
   }
 
-  close(): Promise<void> {
-    return this.chain;
+  /** Waits for pending writes; throws if any frame could not be saved. */
+  async close(): Promise<void> {
+    await this.chain;
+    if (this.firstError) throw new Error(`could not save a video frame: ${this.firstError.message}`);
   }
 }
 

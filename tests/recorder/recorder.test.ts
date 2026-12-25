@@ -1,7 +1,9 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { mkdtemp, readdir, readFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PKG_ROOT } from '../../src/config';
 import type { AudioSource } from '../../src/recorder/audio';
 import type { FrameSource, PageEventSource } from '../../src/recorder/browserSession';
 import type { RawPageEvent } from '../../src/recorder/eventLog';
@@ -108,6 +110,19 @@ describe('Recorder (no media)', () => {
     await expect(r.recorder.stop()).rejects.toThrow(/not recording/i);
   });
 
+  it('a failing frame write does not leave the recorder stuck as recording (I5)', async () => {
+    const r = await rig();
+    const { root } = await r.recorder.start({ name: 'Broken' });
+    await writeFile(join(root, 'raw', 'frames'), 'not a folder'); // every frame write now fails
+    r.frames.emit(START + 100, Buffer.from('x'));
+    await sleep(60);
+    r.setNow(START + 500);
+    await expect(r.recorder.stop()).rejects.toThrow(/frame/i);
+    expect(r.recorder.status.running).toBe(false);
+    await expect(r.recorder.start({ name: 'Again' })).resolves.toBeDefined();
+    await r.recorder.abort();
+  });
+
   it('recoverProject on a folder with no frames names the folder', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'dp-nothing-'));
     await expect(recoverProject(dir)).rejects.toThrow(`nothing to recover in ${dir}: no frames were saved`);
@@ -146,6 +161,8 @@ describe.skipIf(!process.env.RUN_INTEGRATION)('Recorder (integration, real ffmpe
     expect(video).toMatchObject({ width: 640, height: 360, videoCodec: 'h264' });
     expect(Math.abs(video.durationMs - 3000)).toBeLessThanOrEqual(100);
     expect(Math.abs(meta.srcDurationMs - video.durationMs)).toBeLessThanOrEqual(100);
+    expect(await readdir(join(root, 'raw'))).not.toContain('frames'); // raw frames are deleted once the video exists (I8)
+    expect(await readdir(join(root, 'raw'))).not.toContain('frames.jsonl');
     const mic = await probe(join(root, 'raw', 'mic.wav'));
     expect(mic).toMatchObject({ audioSampleRate: 16000, audioChannels: 1 });
     expect(Math.abs(mic.durationMs - 2800)).toBeLessThanOrEqual(200); // 2.5 s of audio padded by the 300 ms start offset
@@ -170,4 +187,58 @@ describe.skipIf(!process.env.RUN_INTEGRATION)('Recorder (integration, real ffmpe
     expect(await readEvents(join(root, 'raw', 'events.jsonl'))).toHaveLength(1);
     expect((await probe(join(root, 'raw', 'mic.wav'))).hasAudio).toBe(true);
   }, 90_000);
+
+  it('a recording with no microphone audio is saved but flagged (I6)', async () => {
+    const r = await rig();
+    await r.recorder.start({ name: 'Silent' });
+    r.frames.emit(START + 100, jpegs[0]);
+    r.setNow(START + 1500);
+    const result = await r.recorder.stop();
+    expect(result.warnings.join(' ')).toMatch(/no microphone audio/i);
+    await expect(readFile(join(result.root, 'raw', 'mic.wav'))).rejects.toThrow();
+    expect(await readJson(join(result.root, 'project.json'), ProjectMetaSchema)).toEqual(result.meta);
+  }, 60_000);
+
+  it('a normal recording has no warnings', async () => {
+    const r = await rig();
+    await r.recorder.start({ name: 'Fine' });
+    r.frames.emit(START + 100, jpegs[0]);
+    r.audio.emit(webm);
+    r.setNow(START + 1500);
+    expect((await r.recorder.stop()).warnings).toEqual([]);
+  }, 60_000);
+
+  it('recovery covers the whole narration: a static page with 2.5 s of audio gives a video at least that long (I3)', async () => {
+    const r = await rig({ micStartOffset: 100 });
+    const { root } = await r.recorder.start({ name: 'Static narration' });
+    r.frames.emit(START + 50, jpegs[0]); // the page never changes after this
+    r.audio.emit(webm);
+    await sleep(120);
+    await r.recorder.abort();
+    await recoverProject(root);
+    const video = await probe(join(root, 'raw', 'video.mp4'));
+    expect(video.durationMs).toBeGreaterThanOrEqual(2500);
+  }, 90_000);
+
+  it('the CLI has a recover command that rebuilds an interrupted recording (I3)', async () => {
+    const r = await rig({ micStartOffset: 100 });
+    const { root } = await r.recorder.start({ name: 'Cli recover' });
+    r.frames.emit(START + 50, jpegs[1]);
+    r.audio.emit(webm);
+    await sleep(120);
+    await r.recorder.abort();
+    const run = (args: string[]) =>
+      new Promise<{ code: number; out: string }>((res) => {
+        execFile('npx', ['tsx', 'src/cli.ts', ...args], { cwd: PKG_ROOT }, (err, stdout, stderr) =>
+          res({ code: err ? ((err as { code?: number }).code ?? 1) : 0, out: stdout + stderr }),
+        );
+      });
+    const ok = await run(['recover', root]);
+    expect(ok.code).toBe(0);
+    expect(await readJson(join(root, 'project.json'), ProjectMetaSchema)).toBeDefined();
+    const empty = await mkdtemp(join(tmpdir(), 'dp-cli-empty-'));
+    const bad = await run(['recover', empty]);
+    expect(bad.code).not.toBe(0);
+    expect(bad.out).toMatch(/nothing to recover/);
+  }, 120_000);
 });

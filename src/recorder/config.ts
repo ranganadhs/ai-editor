@@ -15,6 +15,8 @@ export const RECORDER_DEFAULTS = {
   clockSkewMs: 0,
   partition: 'persist:ai-editor-sites',
   flushIntervalMs: 1000,
+  /** Debugging and tests only: keep raw/frames and frames.jsonl after the video is built (normally deleted to save ~66 MB per minute). */
+  keepRawFrames: false,
   /** spike: without these an unfocused or covered window produces no frames and swallows input */
   electronSwitches: [
     'disable-backgrounding-occluded-windows',

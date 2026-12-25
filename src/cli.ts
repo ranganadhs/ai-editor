@@ -7,6 +7,7 @@ import { STAGE_NAMES, type StageName } from './project/types';
 import { approveScript, runRewrite } from './stages/rewrite';
 import { runRender } from './stages/render';
 import { runRetime } from './stages/retime';
+import { recoverProject } from './recorder/recorder';
 import { runTranscribe } from './stages/transcribe';
 import { runVoice } from './stages/voice';
 import { runZoom } from './stages/zoom';
@@ -15,6 +16,7 @@ const USAGE = `usage:
   ai-editor doctor
   ai-editor process <project> [--from <stage>] [--auto]
   ai-editor approve <project>
+  ai-editor recover <project-folder>   rebuild a recording that was interrupted
 stages: ${STAGE_NAMES.join(', ')}`;
 
 const realStages = (onStart: (s: StageName) => void): StageFns => {
@@ -69,6 +71,13 @@ async function main(argv: string[]): Promise<number> {
       if (!rest[0]) return (console.error(USAGE), 2);
       await approveScript(rest[0]);
       console.log('script approved');
+      return 0;
+    }
+    case 'recover': {
+      if (!rest[0]) return (console.error(USAGE), 2);
+      const { root, meta, warnings } = await recoverProject(rest[0]);
+      console.log(`recovered ${root} (${Math.round(meta.srcDurationMs / 1000)} s of video)`);
+      for (const w of warnings) console.log(`warning: ${w}`);
       return 0;
     }
     default:

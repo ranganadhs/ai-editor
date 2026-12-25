@@ -13,7 +13,7 @@ export interface PageEventSource {
 }
 
 export type Notice = {
-  kind: 'popup-redirected' | 'sso-blocked' | 'window-hidden';
+  kind: 'popup-redirected' | 'popup-blocked' | 'sso-blocked' | 'window-hidden';
   message: string;
 };
 
@@ -40,6 +40,7 @@ export class BrowserSession implements FrameSource, PageEventSource {
   private screencasting = false;
   private readonly offsetCache = new Map<string, { at: number; x: number; y: number }>();
   private readonly onRecEvent: (e: Electron.IpcMainEvent, raw: RawPageEvent) => void;
+  private readonly onDbgMessage: (e: unknown, method: string, params: any) => void;
 
   constructor(
     private readonly win: BaseWindow,
@@ -67,6 +68,14 @@ export class BrowserSession implements FrameSource, PageEventSource {
     ses.setPermissionRequestHandler((_wc, _permission, cb) => cb(false));
     ses.setPermissionCheckHandler(() => false);
     wc.setWindowOpenHandler(({ url }) => {
+      if (!url || url.startsWith('about:')) {
+        // sign-in and payment pages often open an empty window first and fill it in later; loading it here would blank the demo page
+        this.noticeCb?.({
+          kind: 'popup-blocked',
+          message: 'A page tried to open an empty window (often a sign-in or payment step). It was blocked so your page stays put.',
+        });
+        return { action: 'deny' };
+      }
       this.noticeCb?.({ kind: 'popup-redirected', message: `A page tried to open a new window; opened here instead: ${url}` });
       void wc.loadURL(url);
       return { action: 'deny' };
@@ -88,9 +97,21 @@ export class BrowserSession implements FrameSource, PageEventSource {
     });
 
     this.onRecEvent = (e, raw) => {
-      if (e.sender === wc) void this.handleRaw(raw);
+      if (e.sender === wc) void this.handleRaw(raw, e.senderFrame);
     };
     ipcMain.on('rec:event', this.onRecEvent);
+
+    // registered once for the life of the session (a listener per start() made every later recording write each frame again)
+    this.onDbgMessage = (_e, method, params) => {
+      if (method === 'Page.screencastFrame') {
+        // acknowledge first, or Chromium stops sending frames
+        void this.send('Page.screencastFrameAck', { sessionId: params.sessionId }).catch(() => {});
+        if (this.screencasting) this.frameCb?.(params.metadata.timestamp * 1000, Buffer.from(params.data, 'base64'));
+      } else if (method === 'Page.screencastVisibilityChanged' && params.visible === false && this.screencasting) {
+        this.noticeCb?.({ kind: 'window-hidden', message: 'Keep the AI Editor window visible while recording, or the video may miss moments.' });
+      }
+    };
+    wc.debugger.on('message', this.onDbgMessage);
   }
 
   onFrame(cb: (epochMs: number, jpeg: Buffer) => void): void {
@@ -146,15 +167,6 @@ export class BrowserSession implements FrameSource, PageEventSource {
     // DevTools only answers once the view has committed a first page (found by the harness; see the Task 9 ledger note)
     if (!this.view.webContents.getURL()) await this.view.webContents.loadURL('about:blank');
     if (!dbg.isAttached()) dbg.attach('1.3');
-    dbg.on('message', (_e, method, params) => {
-      if (method === 'Page.screencastFrame') {
-        // acknowledge first, or Chromium stops sending frames
-        void this.send('Page.screencastFrameAck', { sessionId: params.sessionId }).catch(() => {});
-        this.frameCb?.(params.metadata.timestamp * 1000, Buffer.from(params.data, 'base64'));
-      } else if (method === 'Page.screencastVisibilityChanged' && params.visible === false) {
-        this.noticeCb?.({ kind: 'window-hidden', message: 'Keep the AI Editor window visible while recording, or the video may miss moments.' });
-      }
-    });
     await this.send('Page.enable');
     const { width, height } = this.viewport;
     // pin device pixels to CSS pixels (a Retina screen would otherwise send 2x frames); no `scale`: a scaled view
@@ -191,20 +203,21 @@ export class BrowserSession implements FrameSource, PageEventSource {
   }
 
   /** Turns a sub-frame event (frame-relative coordinates) into viewport coordinates. */
-  private async handleRaw(raw: RawPageEvent): Promise<void> {
+  private async handleRaw(raw: RawPageEvent, senderFrame: Electron.WebFrameMain | null): Promise<void> {
     const wc = this.view.webContents;
-    const topUrl = wc.getURL();
-    const inSubFrame = raw.frameUrl !== undefined && raw.frameUrl !== topUrl;
-    if (!inSubFrame) {
+    // main frame vs sub-frame is decided by who sent the event, not by comparing URLs: a pushState or hash change
+    // alters the page URL after the preload captured it
+    const isTop = !senderFrame || senderFrame.frameTreeNodeId === wc.mainFrame.frameTreeNodeId;
+    if (isTop) {
       this.eventCb?.(raw);
       return;
     }
     const needsPrecise = raw.type === 'click' || raw.type === 'type-start';
-    const off = await this.frameOffset(raw.frameUrl as string, needsPrecise);
+    const off = await this.frameOffset(senderFrame.url, needsPrecise);
     if (!off) {
-      // could not find where the frame sits: keep the click, drop the box, point is approximate
-      if (raw.type === 'click') this.eventCb?.({ ...raw, box: null });
-      else if (raw.type === 'type-start') this.eventCb?.({ ...raw, box: null });
+      // could not find where the frame sits: keep what does not need coordinates, and keep clicks without a box
+      if (raw.type === 'click' || raw.type === 'type-start') this.eventCb?.({ ...raw, box: null });
+      else if (raw.type !== 'move') this.eventCb?.(raw);
       return;
     }
     const shifted = { ...raw } as Record<string, unknown>;
@@ -241,6 +254,7 @@ export class BrowserSession implements FrameSource, PageEventSource {
     ipcMain.off('rec:event', this.onRecEvent);
     const wc = this.view.webContents;
     try {
+      wc.debugger.off('message', this.onDbgMessage);
       if (wc.debugger.isAttached()) wc.debugger.detach();
     } catch {
       /* ignore */

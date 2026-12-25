@@ -7,6 +7,7 @@ import { applyRecorderSwitches, BrowserSession, type Notice } from '../recorder/
 import { Recorder } from '../recorder/recorder';
 import { ToneAudio } from '../recorder/toneAudio';
 import { IPC, type StatusReply, type StopReply } from './ipc';
+import { normalizeUrl } from './url';
 
 applyRecorderSwitches(app);
 
@@ -55,26 +56,44 @@ app.whenReady().then(async () => {
     config: { viewport: session.viewport },
   });
 
-  const normalize = (url: string) => (/^[a-z][a-z0-9+.-]*:/i.test(url) ? url : `https://${url}`);
-
   ipcMain.handle(IPC.start, async (_e, opts: { url: string; name: string }) => {
     const { root } = await recorder.start({ name: opts.name || 'Recording' });
     // loading the page after start() means the very first navigation is part of the recording
-    if (opts.url.trim()) await session.loadURL(normalize(opts.url.trim()));
-    return { root };
+    let loadError: string | null = null;
+    if (opts.url.trim()) {
+      try {
+        await session.loadURL(normalizeUrl(opts.url));
+      } catch (e) {
+        // a page that fails to load must not abort a recording that is already running (a redirect also raises ERR_ABORTED)
+        const msg = (e as Error).message;
+        if (!/ERR_ABORTED/.test(msg)) {
+          loadError = `Could not load ${normalizeUrl(opts.url)}: ${msg.replace(/^.*?ERR_/, 'ERR_')}`;
+          ui.webContents.send(IPC.notice, { kind: 'load-failed', message: loadError });
+        }
+      }
+    }
+    return { root, loadError };
   });
   ipcMain.handle(IPC.stop, async (): Promise<StopReply> => {
-    const { root, meta } = await recorder.stop();
-    return { root, srcDurationMs: meta.srcDurationMs, command: `cd "${packageRoot}" && npm run cli -- process "${root}" --auto` };
+    const { root, meta, warnings } = await recorder.stop();
+    return { root, srcDurationMs: meta.srcDurationMs, warnings, command: `cd "${packageRoot}" && npm run cli -- process "${root}" --auto` };
   });
   ipcMain.handle(IPC.status, (): StatusReply => ({ ...recorder.status, viewport: session.viewport }));
-  ipcMain.handle(IPC.go, (_e, url: string) => session.loadURL(normalize(url)));
+  ipcMain.handle(IPC.go, (_e, url: string) => session.loadURL(normalizeUrl(url)));
   ipcMain.handle(IPC.back, () => session.goBack());
   ipcMain.handle(IPC.forward, () => session.goForward());
   ipcMain.handle(IPC.reload, () => session.reload());
   ipcMain.handle(IPC.reveal, (_e, path: string) => shell.showItemInFolder(path));
 
-  win.on('closed', () => void recorder.abort());
+  // closing the window mid-recording keeps what was captured: wait for the writers before the window goes away
+  let closing = false;
+  win.on('close', (e) => {
+    if (closing || !recorder.status.running) return;
+    e.preventDefault();
+    closing = true;
+    void recorder.abort().finally(() => win.close());
+  });
+  app.on('window-all-closed', () => app.quit());
   // the page polls for status as soon as it loads, so it may only load after every handler is registered
   await ui.webContents.loadFile(join(__dirname, 'recorder.html'));
 
