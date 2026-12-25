@@ -1,0 +1,207 @@
+import { describe, expect, it } from 'vitest';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  approveScript,
+  eventContext,
+  ollamaChat,
+  parseUtterances,
+  rewriteScript,
+  runRewrite,
+  type ChatFn,
+  type Utterance,
+} from '../../src/stages/rewrite';
+import { projectPaths } from '../../src/project/paths';
+import { readJson, writeJson } from '../../src/project/store';
+import { ScriptSchema, type ProjectMeta, type RecEvent, type Word } from '../../src/project/types';
+
+const w = (text: string, start: number, end: number): Word => ({ text, start, end });
+const click = (t: number, text: string | null, selector: string | null = null): RecEvent => ({
+  t,
+  type: 'click',
+  x: 0,
+  y: 0,
+  box: null,
+  selector,
+  text,
+});
+
+const utterances: Utterance[] = [
+  { id: 0, srcStart: 1000, srcEnd: 5000, text: 'so um today I will show how to add a student' },
+  { id: 1, srcStart: 6000, srcEnd: 8000, text: 'then we we click save' },
+];
+const events = [click(7000, 'Save', 'button#save')];
+const good = JSON.stringify({
+  beats: [
+    { id: 0, text: 'Today I will show how to add a student.' },
+    { id: 1, text: 'Then we click Save.' },
+  ],
+});
+
+function scripted(...replies: string[]) {
+  const calls: { system: string; user: string; schema: object }[] = [];
+  const chat: ChatFn = async (req) => {
+    calls.push(req);
+    return replies[Math.min(calls.length - 1, replies.length - 1)];
+  };
+  return { chat, calls };
+}
+
+describe('parseUtterances', () => {
+  it('splits where a pause exceeds 700 ms', () => {
+    const u = parseUtterances([w('a', 0, 100), w('b', 200, 300), w('c', 1200, 1300)]);
+    expect(u).toEqual([
+      { id: 0, srcStart: 0, srcEnd: 300, text: 'a b' },
+      { id: 1, srcStart: 1200, srcEnd: 1300, text: 'c' },
+    ]);
+  });
+  it('splits long runs at 30 words', () => {
+    const words = Array.from({ length: 35 }, (_, i) => w(`w${i}`, i * 100, i * 100 + 50));
+    const u = parseUtterances(words);
+    expect(u.map((x) => x.text.split(' ').length)).toEqual([30, 5]);
+  });
+  it('returns nothing for no words', () => {
+    expect(parseUtterances([])).toEqual([]);
+  });
+});
+
+describe('eventContext', () => {
+  it('describes clicks and navigations near the utterance', () => {
+    const ctx = eventContext(utterances[1], [
+      click(7000, 'Save'),
+      { t: 8300, type: 'navigate', url: '/students' },
+      click(20_000, 'Far away'),
+    ]);
+    expect(ctx).toEqual(['clicked "Save"', 'navigated to /students']);
+  });
+});
+
+describe('rewriteScript', () => {
+  const base = { utterances, events, glossary: [] };
+
+  it('maps llm output to beats with source spans from the utterances', async () => {
+    const { chat } = scripted(good);
+    const s = await rewriteScript({ ...base, chat });
+    expect(s.status).toBe('draft');
+    expect(s.beats[0]).toEqual({
+      id: 0,
+      text: 'Today I will show how to add a student.',
+      srcStart: 1000,
+      srcEnd: 5000,
+      source: 'llm',
+      flags: [],
+    });
+    expect(s.beats[1].flags).toEqual([]);
+  });
+
+  it('drops a beat with empty text', async () => {
+    const { chat } = scripted(JSON.stringify({ beats: [{ id: 0, text: 'Hello.' }, { id: 1, text: '' }] }));
+    const s = await rewriteScript({ ...base, chat });
+    expect(s.beats.map((b) => b.id)).toEqual([0]);
+  });
+
+  it('falls back to a lightly cleaned transcript after invalid JSON twice', async () => {
+    const { chat, calls } = scripted('not json', 'still not json');
+    const s = await rewriteScript({ ...base, chat });
+    expect(calls).toHaveLength(2);
+    expect(s.beats.every((b) => b.source === 'fallback')).toBe(true);
+    expect(s.beats[1].text).toBe('Then we click save.');
+  });
+
+  it('falls back when the ids do not match the utterances', async () => {
+    const { chat } = scripted(JSON.stringify({ beats: [{ id: 5, text: 'x' }] }));
+    const s = await rewriteScript({ ...base, chat });
+    expect(s.beats.every((b) => b.source === 'fallback')).toBe(true);
+  });
+
+  it('succeeds on the second try and reports source llm', async () => {
+    const { chat, calls } = scripted('oops', good);
+    const s = await rewriteScript({ ...base, chat });
+    expect(calls).toHaveLength(2);
+    expect(s.beats.every((b) => b.source === 'llm')).toBe(true);
+  });
+
+  it('flags an unsupported term but keeps the beat', async () => {
+    const { chat } = scripted(
+      JSON.stringify({ beats: [{ id: 0, text: 'Hello.' }, { id: 1, text: 'Then we click Payroll.' }] }),
+    );
+    const s = await rewriteScript({ ...base, chat });
+    expect(s.beats[1]).toMatchObject({ source: 'llm', flags: ['unsupported: Payroll'] });
+  });
+
+  it('includes the clicked button text from the event context in the user prompt', async () => {
+    const { chat, calls } = scripted(good);
+    await rewriteScript({ ...base, chat });
+    expect(calls[0].user).toContain('clicked \\"Save\\"');
+  });
+
+  it('does not call the model when there are no utterances', async () => {
+    const { chat, calls } = scripted(good);
+    const s = await rewriteScript({ utterances: [], events: [], glossary: [], chat });
+    expect(s.beats).toEqual([]);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('propagates a model error instead of silently falling back', async () => {
+    const chat: ChatFn = async () => {
+      throw new Error('boom');
+    };
+    await expect(rewriteScript({ ...base, chat })).rejects.toThrow('boom');
+  });
+});
+
+describe('ollamaChat', () => {
+  it('names "ollama serve" and "ollama pull <model>" when the client fails', async () => {
+    const chat = ollamaChat('qwen2.5:7b-instruct', 'http://127.0.0.1:11434', {
+      chat: async () => {
+        throw new Error('fetch failed');
+      },
+    });
+    await expect(chat({ system: 's', user: 'u', schema: {} })).rejects.toThrow(
+      /ollama serve.*ollama pull qwen2\.5:7b-instruct/s,
+    );
+  });
+
+  it('sends the schema as format with temperature 0 and returns the message content', async () => {
+    let seen: any;
+    const chat = ollamaChat('m', 'h', {
+      chat: async (req: any) => {
+        seen = req;
+        return { message: { content: '{"beats":[]}' } };
+      },
+    });
+    const out = await chat({ system: 'sys', user: 'usr', schema: { type: 'object' } });
+    expect(out).toBe('{"beats":[]}');
+    expect(seen).toMatchObject({ model: 'm', format: { type: 'object' }, stream: false, options: { temperature: 0 } });
+    expect(seen.messages).toEqual([
+      { role: 'system', content: 'sys' },
+      { role: 'user', content: 'usr' },
+    ]);
+  });
+});
+
+describe('runRewrite / approveScript', () => {
+  it('writes a draft script and approveScript flips it to approved', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dp-rewrite-'));
+    const p = projectPaths(root);
+    const meta: ProjectMeta = {
+      version: 1,
+      viewport: { width: 1280, height: 720, dpr: 1 },
+      fps: 30,
+      srcDurationMs: 9000,
+      glossary: [],
+      stages: {},
+    };
+    await writeJson(p.meta, meta);
+    await writeJson(p.transcript, { words: [w('hello', 1000, 1400), w('there', 1500, 1900)] });
+    await mkdir(join(root, 'raw'), { recursive: true });
+    await writeFile(p.events, '');
+    const { chat } = scripted(JSON.stringify({ beats: [{ id: 0, text: 'Hello there.' }] }));
+    const draft = await runRewrite(root, chat);
+    expect(draft.status).toBe('draft');
+    expect((await readJson(p.script, ScriptSchema)).status).toBe('draft');
+    await approveScript(root);
+    expect((await readJson(p.script, ScriptSchema)).status).toBe('approved');
+  });
+});
