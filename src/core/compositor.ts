@@ -50,6 +50,11 @@ export function frameUrl(framesDir: string, index: number): string {
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
 
+/** Source time (ms) shown by an output frame. */
+export function srcMsAt(job: RenderJob, outFrame: number): number {
+  return Math.max(0, outToSrc(job.timeMap, (outFrame * 1000) / job.fps));
+}
+
 export function totalFrames(job: RenderJob): number {
   return Math.ceil((job.totalOutMs * job.fps) / 1000);
 }
