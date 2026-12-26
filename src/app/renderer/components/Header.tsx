@@ -25,7 +25,7 @@ export function Header({ title, subtitle, step, onBack, tone = 'muted' }: { titl
   return (
     <header className="flex h-[72px] shrink-0 items-center justify-between border-b border-line bg-surface px-6">
       <div className="flex items-center gap-4">
-        <Button variant="secondary" aria-label="Back to projects" onClick={onBack} className="!px-3">‹</Button>
+        <Button variant="secondary" aria-label="Go back" onClick={onBack} className="!px-3">‹</Button>
         <div>
           <p className="text-sm font-semibold">{title}</p>
           {subtitle && <p className={`text-xs ${toneClass}`}>{subtitle}</p>}
