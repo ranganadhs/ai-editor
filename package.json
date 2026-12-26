@@ -14,9 +14,12 @@
     "build:render": "tsx scripts/build-render.ts",
     "build:recorder": "tsx scripts/build-recorder.ts",
     "app": "tsx scripts/build-app.ts && electron dist/app/main.cjs",
-    "build:app": "tsx scripts/build-app.ts"
+    "build:app": "tsx scripts/build-app.ts",
+    "package": "tsx scripts/package-mac.ts",
+    "icon": "tsx scripts/make-icon.ts"
   },
   "devDependencies": {
+    "@electron/packager": "^20.3.1",
     "@tailwindcss/cli": "^4.3.5",
     "@testing-library/react": "^16.3.3",
     "@types/node": "^26.6.12",

@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { buildRender } from '../../scripts/build-render';
 import { PKG_ROOT } from '../config';
 import type { RenderJob } from '../core/compositor';
@@ -15,14 +16,40 @@ import {
   ZoomPlanSchema,
 } from '../project/types';
 
-function electronBinary(): string {
-  // inside the app, `require('electron')` is the API, not a path: the running binary is the one to start
-  if (process.versions.electron) return process.execPath;
+export interface ElectronBinaryDeps {
+  isElectron: boolean;
+  /** True when started as `electron script.js` (the dev app); false for a packaged app. */
+  defaultApp: boolean;
+  pkgRoot: string;
+  execPath: string;
+  readFile: (path: string) => string;
+  requireElectron: () => string;
+}
+
+/**
+ * The binary that runs the hidden render window. From the command line that is the npm `electron` package; in the dev
+ * app it is the binary already running; a packaged app cannot be told to run a script, so it uses the checkout's own.
+ */
+export function resolveElectronBinary(d: ElectronBinaryDeps): string {
+  if (d.isElectron && d.defaultApp) return d.execPath;
   try {
-    return createRequire(import.meta.url)('electron') as unknown as string;
+    if (!d.isElectron) return d.requireElectron();
+    const rel = d.readFile(join(d.pkgRoot, 'node_modules', 'electron', 'path.txt')).trim();
+    return join(d.pkgRoot, 'node_modules', 'electron', 'dist', rel);
   } catch {
     throw new Error('electron is not installed; run: npm install');
   }
+}
+
+function electronBinary(): string {
+  return resolveElectronBinary({
+    isElectron: !!process.versions.electron,
+    defaultApp: !!process.defaultApp,
+    pkgRoot: PKG_ROOT,
+    execPath: process.execPath,
+    readFile: (p) => readFileSync(p, 'utf8'),
+    requireElectron: () => createRequire(import.meta.url)('electron') as unknown as string,
+  });
 }
 
 /** `PROGRESS 120 360` -> 0.333 */

@@ -8,10 +8,12 @@ import { Recorder } from '../recorder/recorder';
 import { ToneAudio } from '../recorder/toneAudio';
 import { CHANNELS, EVENT_CHANNEL, METHODS, MODEL_CHANNEL, SUBSCRIPTIONS, type JobEvent, type ModelEvent } from './api';
 import { buildHandlers } from './handlers';
+import { withBrewPath } from './path';
 import { createService } from './service';
 import { fakeStageFns } from './service/fakeStages';
 import { RecordController } from './service/record';
 
+process.env.PATH = withBrewPath(process.env.PATH);
 applyRecorderSwitches(app);
 
 const flag = (name: string) => process.argv.includes(name);
