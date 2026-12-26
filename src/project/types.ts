@@ -15,6 +15,8 @@ export const RecEventSchema = z.discriminatedUnion('type', [
     box: BoxSchema.nullable(),
     selector: z.string().nullable(),
     text: z.string().nullable(),
+    /** The rrweb node that was clicked (ids are per page session); present only when a DOM recording exists. */
+    node: z.object({ session: z.string(), id: z.number() }).optional(),
   }),
   z.object({
     t: z.number(),
@@ -43,6 +45,10 @@ export const ProjectSettingsSchema = z.object({
   voice: z.string().optional(),
   /** Words below this confidence are shown as "check this"; remembered so the review matches the run. */
   confidenceThreshold: z.number().min(0).max(1).optional(),
+  /** `pixel` forces the screen-recording frames everywhere; `auto` also uses the replayed page for zoomed shots. */
+  source: z.enum(['auto', 'pixel']).optional(),
+  /** `standard` renders at the recorded view size; `high` at twice that. */
+  quality: z.enum(['standard', 'high']).optional(),
 });
 export type ProjectSettings = z.infer<typeof ProjectSettingsSchema>;
 
@@ -55,6 +61,8 @@ export const ProjectMetaSchema = z.object({
   srcDurationMs: z.number(),
   glossary: z.array(GlossaryEntrySchema),
   stages: z.record(StageNameSchema, z.object({ doneAt: z.string() })),
+  /** True when raw/dom holds a replayable recording of the pages as well as the video. */
+  domRecording: z.boolean().optional(),
 });
 export type ProjectMeta = z.infer<typeof ProjectMetaSchema>;
 

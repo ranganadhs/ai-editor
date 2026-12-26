@@ -13,11 +13,17 @@ export async function setProjectSettings(root: string, patch: ProjectSettings, o
   if (patch.zoomStrength !== undefined) next.zoomStrength = patch.zoomStrength;
   if (patch.voice !== undefined) next.voice = patch.voice;
   if (patch.confidenceThreshold !== undefined) next.confidenceThreshold = patch.confidenceThreshold;
+  if (patch.source !== undefined) next.source = patch.source;
+  if (patch.quality !== undefined) next.quality = patch.quality;
   const zoomChanged = patch.zoomStrength !== undefined && patch.zoomStrength !== (old.zoomStrength ?? 'balanced');
   const voiceChanged = patch.voice !== undefined && patch.voice !== old.voice;
+  const renderChanged =
+    (patch.source !== undefined && patch.source !== (old.source ?? 'auto')) ||
+    (patch.quality !== undefined && patch.quality !== (old.quality ?? 'standard'));
   meta.settings = next;
   await writeJson(p.meta, meta);
   if (voiceChanged) await invalidateFrom(root, 'voice', opts);
   else if (zoomChanged) await invalidateFrom(root, 'zoom', opts);
+  else if (renderChanged) await invalidateFrom(root, 'render', opts);
   return readJson(p.meta, ProjectMetaSchema);
 }
