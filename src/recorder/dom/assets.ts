@@ -37,6 +37,8 @@ interface Tracked {
   session: string | null;
   status?: number;
   mime?: string;
+  /** Addresses this request was redirected from: the page asks for these, the response arrives from `url`. */
+  aliases: string[];
 }
 
 /**
@@ -62,8 +64,13 @@ export class AssetStore {
     this.off = this.cdp.on((method, p) => {
       if (method === 'Network.requestWillBeSent') {
         const url = String(p.request?.url ?? '');
-        if (url && !url.startsWith('data:') && KEPT.has(String(p.type))) {
-          this.tracked.set(p.requestId, { url, type: typeOf(p.type), session: this.currentSession() });
+        const earlier = this.tracked.get(p.requestId);
+        if (earlier && p.redirectResponse) {
+          // the same request continues at its new address
+          earlier.aliases.push(earlier.url);
+          earlier.url = url;
+        } else if (url && !url.startsWith('data:') && KEPT.has(String(p.type))) {
+          this.tracked.set(p.requestId, { url, type: typeOf(p.type), session: this.currentSession(), aliases: [] });
         }
       } else if (method === 'Network.responseReceived') {
         const t = this.tracked.get(p.requestId);
@@ -114,6 +121,7 @@ export class AssetStore {
       this.total += body.length;
     }
     this.index[t.url] = { file, mime, status: t.status ?? 200 };
+    for (const alias of t.aliases) this.index[alias] = this.index[t.url];
   }
 
   async close(): Promise<{ index: AssetIndex; missing: MissingAsset[] }> {

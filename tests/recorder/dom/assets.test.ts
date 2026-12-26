@@ -135,6 +135,22 @@ describe('AssetStore', () => {
   });
 });
 
+describe('AssetStore redirects', () => {
+  it('an asset that was redirected is indexed under both the address the page used and the final one', async () => {
+    const store = await make();
+    bodies.set('rd', Buffer.from('PNG'));
+    cdp.answers.set('Network.getResponseBody', () => ({ body: Buffer.from('PNG').toString('base64'), base64Encoded: true }));
+    cdp.emit('Network.requestWillBeSent', { requestId: 'rd', type: 'Image', request: { url: 'http://site/logo' } });
+    // the same request continues at its new address
+    cdp.emit('Network.requestWillBeSent', { requestId: 'rd', type: 'Image', request: { url: 'http://cdn/logo-v2.png' }, redirectResponse: { url: 'http://site/logo', status: 302 } });
+    cdp.emit('Network.responseReceived', { requestId: 'rd', type: 'Image', response: { url: 'http://cdn/logo-v2.png', status: 200, mimeType: 'image/png' } });
+    cdp.emit('Network.loadingFinished', { requestId: 'rd' });
+    const { index } = await store.close();
+    expect(Object.keys(index).sort()).toEqual(['http://cdn/logo-v2.png', 'http://site/logo']);
+    expect(index['http://site/logo'].file).toBe(index['http://cdn/logo-v2.png'].file);
+  });
+});
+
 describe('sessionReplayable', () => {
   const miss = (type: 'Stylesheet' | 'Font' | 'Image' | 'Other', url = 'http://site/x') => ({ url, type, reason: 'failed', session: 's1' });
 

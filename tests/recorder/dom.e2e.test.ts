@@ -42,7 +42,8 @@ describe.skipIf(!process.env.RUN_INTEGRATION)('DOM recording of the demo app (re
     const index = JSON.parse(await readFile(projectPaths(r.root).domAssetIndex, 'utf8')) as Record<string, unknown>;
     const urls = Object.keys(index);
     expect(urls.some((u) => u.endsWith('/img/logo.png'))).toBe(true);
-    expect(urls.some((u) => u.endsWith('/img/avatar.svg'))).toBe(true);
+    // the avatar has a srcset: the 2x recording fetched only the 2x candidate
+    expect(urls.some((u) => u.endsWith('/img/avatar-2x.svg'))).toBe(true);
     expect(urls.some((u) => u.endsWith('tour.mp4'))).toBe(false);
   });
 

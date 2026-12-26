@@ -76,7 +76,8 @@ describe.skipIf(!process.env.RUN_INTEGRATION)('ElectronReplayBackend on the reco
   it('replays with the network and disk closed: the logo and avatar come from the saved assets', async () => {
     const r = await replay(root, [at('dashboard.html', t('dashboard-loaded'))]);
     expect(r.served.some((u) => u.endsWith('/img/logo.png'))).toBe(true);
-    expect(r.served.some((u) => u.endsWith('/img/avatar.svg'))).toBe(true);
+    // the page was recorded at 2x and is drawn here at 1x: the avatar's srcset must still resolve to the image that was saved
+    expect(r.served.some((u) => u.endsWith('/img/avatar-2x.svg'))).toBe(true);
     expect(r.blocked.filter((u) => !u.endsWith('favicon.ico'))).toEqual([]);
     const img = rgb(r.files[0]);
     const i = (36 * W + 36) * 3; // the logo square in the sidebar is indigo

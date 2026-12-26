@@ -98,7 +98,7 @@ export class ElectronReplayBackend implements ReplayBackend {
     });
     win.webContents.debugger.attach('1.3');
     await win.loadURL(bundleUrl + 'replay.html');
-    await win.webContents.executeJavaScript(`window.__replay.init(${JSON.stringify(lines.map((l: DomLine) => l.e))})`);
+    await win.webContents.executeJavaScript(`window.__replay.init(${JSON.stringify(lines.map((l: DomLine) => l.e))}, ${JSON.stringify(Object.keys(index))})`);
 
     const last = lines[lines.length - 1];
     const epoch = last.e.timestamp - last.t; // rrweb (wall clock) time of the recording's t = 0
