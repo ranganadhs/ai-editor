@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mkdtemp } from 'node:fs/promises';
+import { access, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCommand } from '../../src/lib/exec';
@@ -94,4 +94,13 @@ describe('runVoice', () => {
     // models only live while a job runs: no TTS sidecar may be left behind
     expect((await runCommand('pgrep', ['-f', 'tools/tts/synth.py'])).code).toBe(1);
   }, 180_000);
+
+  // lives here (not in the app tests) so it never runs beside the "no TTS process left behind" check above
+  it.skipIf(!process.env.RUN_MODELS)('every voice offered in the app is accepted by the real speech engine', async () => {
+    const { VOICES, voiceSample } = await import('../../src/app/service/media');
+    for (const v of VOICES) {
+      const url = await voiceSample(v.id);
+      await access(new URL(url));
+    }
+  }, 240_000);
 });

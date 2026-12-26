@@ -94,7 +94,10 @@ describe('Recorder (no media)', () => {
     r.events.emit({ epochMs: START + 1000, type: 'type-start', box: null, selector: 'input' });
     r.events.nav?.('https://example.test/b', START + 1500);
     r.setNow(START + 2000);
-    expect(r.recorder.status).toEqual({ running: true, elapsedMs: 2000, counts: { clicks: 2, typing: 1, pages: 1 } });
+    const { recent, ...rest } = r.recorder.status;
+    expect(rest).toEqual({ running: true, elapsedMs: 2000, counts: { clicks: 2, typing: 1, pages: 1 } });
+    // newest first, at most three, in plain words
+    expect(recent.map((m) => m.text)).toEqual(['Opened /b', 'Typed into input', 'Clicked "Go"']);
     await r.recorder.abort();
   });
 

@@ -6,7 +6,7 @@ import { mkdtemp, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { buildRecorder } from '../../scripts/build-recorder';
+import { buildApp } from '../../scripts/build-app';
 import { PKG_ROOT } from '../../src/config';
 import { probe } from '../../src/lib/ffmpeg';
 import { projectPaths } from '../../src/project/paths';
@@ -14,7 +14,7 @@ import { readEvents, readJson } from '../../src/project/store';
 import { ProjectMetaSchema } from '../../src/project/types';
 
 async function runApp(args: string[], env: Record<string, string> = {}) {
-  await buildRecorder(PKG_ROOT);
+  await buildApp(PKG_ROOT);
   if (!existsSync(join(PKG_ROOT, 'dist', 'app', 'main.cjs'))) throw new Error('app bundle missing: dist/app/main.cjs');
   const electron = createRequire(import.meta.url)('electron') as unknown as string;
   const projects = await mkdtemp(join(tmpdir(), 'dp-app-projects-'));
@@ -39,8 +39,9 @@ describe.skipIf(!process.env.RUN_INTEGRATION)('recorder app (real Electron windo
   it('starts, shows its window, answers recorder:status with running false, and exits 0', async () => {
     const { result, shots } = await runApp(['--smoke']);
     expect(result.status.running).toBe(false);
-    expect(result.status.viewport.width).toBeGreaterThan(400);
+    expect(result.status.viewport).toEqual({ width: 0, height: 0 }); // the browser view only exists once the Record screen is open
     expect(result.uiTitle).toMatch(/AI Editor/);
+    expect(result.heading).toBe('Projects');
     expect((await stat(join(shots, 'idle.png'))).size).toBeGreaterThan(5_000);
   }, 120_000);
 
@@ -54,7 +55,8 @@ describe.skipIf(!process.env.RUN_INTEGRATION)('recorder app (real Electron windo
     const events = await readEvents(p.events);
     expect(events.some((e) => e.type === 'navigate' && e.url.endsWith('page-a.html'))).toBe(true);
     expect((await probe(p.video)).videoCodec).toBe('h264');
-    expect(result.resultText).toMatch(/process/);
+    expect(result.recordingStatus.running).toBe(true);
+    expect(result.recordingStatus.counts.pages).toBeGreaterThanOrEqual(1);
     expect((await stat(join(shots, 'recording.png'))).size).toBeGreaterThan(5_000);
     expect((await stat(join(shots, 'done.png'))).size).toBeGreaterThan(5_000);
   }, 120_000);

@@ -8,6 +8,7 @@ import type { FrameSource, PageEventSource } from './browserSession';
 import { RecordingClock } from './clock';
 import { RECORDER_DEFAULTS, type RecorderConfig } from './config';
 import { EventLogWriter, type RawPageEvent } from './eventLog';
+import { momentText } from './events/moment';
 import { assembleVideo, FrameRecorder, type FrameRef } from './frames';
 import { createProjectFolder } from './projectFolder';
 
@@ -47,6 +48,7 @@ interface Active {
   micChain: Promise<void>;
   session: SessionFile;
   counts: { clicks: number; typing: number; pages: number };
+  recent: { t: number; text: string }[];
 }
 
 async function readFrames(rawDir: string): Promise<FrameRef[]> {
@@ -131,6 +133,8 @@ export class Recorder {
       running: a !== null,
       elapsedMs: a ? this.now() - a.startEpochMs : 0,
       counts: a ? { ...a.counts } : { clicks: 0, typing: 0, pages: 0 },
+      /** The last few captured moments, newest first. */
+      recent: a ? a.recent.map((m) => ({ ...m })) : [],
     };
   }
 
@@ -162,6 +166,7 @@ export class Recorder {
       micChain: Promise.resolve(),
       session,
       counts: { clicks: 0, typing: 0, pages: 0 },
+      recent: [],
     };
     this.active = a;
 
@@ -174,6 +179,8 @@ export class Recorder {
         else if (raw.type === 'type-start') a.counts.typing++;
         else if (raw.type === 'navigate') a.counts.pages++;
         a.eventLog.add(raw);
+        const text = momentText(raw);
+        if (text) a.recent = [{ t: a.clock.rawT(raw.epochMs), text }, ...a.recent].slice(0, 3);
       };
       this.deps.events.onEvent(record);
       this.deps.nav?.onNavigate((url, epochMs) => record({ epochMs, type: 'navigate', url }));

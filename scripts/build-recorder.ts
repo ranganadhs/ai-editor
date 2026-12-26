@@ -22,20 +22,6 @@ export async function buildRecorder(root: string): Promise<string> {
   });
   await copyFile(join(src, 'audio.html'), join(out, 'audio.html'));
 
-  // the developer app window
-  const app = resolve(root, 'dist', 'app');
-  await mkdir(app, { recursive: true });
-  await build({ ...node, entryPoints: [join(root, 'src', 'app', 'main.ts')], outfile: join(app, 'main.cjs') });
-  await build({ ...node, entryPoints: [join(root, 'src', 'app', 'preload.ts')], outfile: join(app, 'preload.cjs') });
-  await build({
-    entryPoints: [join(root, 'src', 'app', 'renderer', 'recorder.ts')],
-    bundle: true,
-    platform: 'browser',
-    format: 'iife',
-    outfile: join(app, 'recorder-ui.js'),
-    logLevel: 'warning',
-  });
-  await copyFile(join(root, 'src', 'app', 'renderer', 'recorder.html'), join(app, 'recorder.html'));
   return out;
 }
 

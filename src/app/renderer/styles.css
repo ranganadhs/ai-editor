@@ -1,0 +1,21 @@
+@import "tailwindcss";
+@source "./**/*.tsx";
+
+@theme {
+  --color-bg: #090b10;
+  --color-surface: #10131a;
+  --color-raised: #171b25;
+  --color-line: #252b3a;
+  --color-ink: #eef0f6;
+  --color-muted: #6e778b;
+  --color-accent: #7c5cff;
+  --color-cyan: #22d3ee;
+  --color-warn: #fbbf24;
+  --color-ok: #34d399;
+  --color-rec: #ff4d5e;
+  --font-sans: -apple-system, "Inter", system-ui, sans-serif;
+  --font-mono: ui-monospace, "JetBrains Mono", monospace;
+}
+
+html, body, #root { height: 100%; }
+body { margin: 0; background: var(--color-bg); color: var(--color-ink); font-family: var(--font-sans); }

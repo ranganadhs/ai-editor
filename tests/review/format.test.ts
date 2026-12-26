@@ -3,6 +3,7 @@ import { formatTranscriptReview } from '../../src/review/format';
 import type { TranscriptReview } from '../../src/review/readModels';
 
 const review: TranscriptReview = {
+  glossary: [],
   threshold: 0.55,
   unsureCount: 2,
   lines: [
