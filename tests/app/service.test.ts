@@ -194,3 +194,85 @@ describe('service: robustness found in the final review', () => {
     expect(svc.busy).toBe(false);
   });
 });
+
+describe('service: models and system', () => {
+  const fakeManager = (impl: { download?: (id: string, p: (d: number, t: number) => void, s?: AbortSignal) => Promise<void> } = {}) => {
+    const removed: string[] = [];
+    return {
+      removed,
+      status: async () => [{ id: 'whisper', name: 'Speech model', purpose: 'p', license: 'MIT', sizeBytes: 10, state: 'ready' as const, bytesOnDisk: 10 }],
+      download: impl.download ?? (async (_id: string, p: (d: number, t: number) => void) => p(10, 10)),
+      remove: async (id: string) => void removed.push(id),
+    };
+  };
+  const mk = async (manager: ReturnType<typeof fakeManager>, extra: { fns?: StageFns } = {}) => {
+    const events: unknown[] = [];
+    const svc = createService({
+      projectsDir: await mkdtemp(join(tmpdir(), 'dp-svc-m-')),
+      fns: extra.fns ?? ({} as StageFns),
+      emit: () => {},
+      emitModel: (e) => events.push(e),
+      models: manager as never,
+      system: async () => [{ id: 'ffmpeg', name: 'FFmpeg', ok: false, fix: 'brew install ffmpeg' }],
+    });
+    return { svc, events };
+  };
+
+  it('reports status and the system check', async () => {
+    const { svc } = await mk(fakeManager());
+    expect((await svc.models.status())[0].id).toBe('whisper');
+    expect((await svc.system.check())[0]).toMatchObject({ id: 'ffmpeg', fix: 'brew install ffmpeg' });
+  });
+
+  it('download returns at once; progress events carry the id, then a done event', async () => {
+    const { svc, events } = await mk(fakeManager({ download: async (_id, p) => { p(5, 10); p(10, 10); } }));
+    await svc.models.download('whisper');
+    await svc.whenIdle();
+    expect(events).toEqual([
+      { type: 'model-progress', id: 'whisper', done: 5, total: 10 },
+      { type: 'model-progress', id: 'whisper', done: 10, total: 10 },
+      { type: 'model-done', id: 'whisper' },
+    ]);
+  });
+
+  it('only one download at a time', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const { svc } = await mk(fakeManager({ download: async () => void (await gate) }));
+    await svc.models.download('whisper');
+    await expect(svc.models.download('kokoro')).rejects.toThrow('A download is already running.');
+    release();
+    await svc.whenIdle();
+  });
+
+  it('pause aborts the download and says paused', async () => {
+    const { svc, events } = await mk(
+      fakeManager({ download: (_id, _p, signal) => new Promise((_res, rej) => signal?.addEventListener('abort', () => rej(new Error('paused')))) }),
+    );
+    await svc.models.download('whisper');
+    await svc.models.pause('whisper');
+    await svc.whenIdle();
+    expect(events).toEqual([{ type: 'model-paused', id: 'whisper' }]);
+  });
+
+  it('a failed download emits the reason', async () => {
+    const { svc, events } = await mk(fakeManager({ download: async () => { throw new Error('Not enough disk space: need 5.0 GB free, have 1.0 GB.'); } }));
+    await svc.models.download('whisper');
+    await svc.whenIdle();
+    expect(events).toEqual([{ type: 'model-error', id: 'whisper', message: 'Not enough disk space: need 5.0 GB free, have 1.0 GB.' }]);
+  });
+
+  it('refuses to delete a model while a job runs or while it is downloading', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const manager = fakeManager({ download: async () => void (await gate) });
+    const fns = Object.fromEntries(STAGES.map((n) => [n, async () => { if (n === 'transcribe') await gate; }])) as unknown as StageFns;
+    const { svc } = await mk(manager, { fns });
+    await svc.models.download('kokoro');
+    await expect(svc.models.remove('kokoro')).rejects.toThrow('That model is downloading right now.');
+    release();
+    await svc.whenIdle();
+    await svc.models.remove('kokoro');
+    expect(manager.removed).toEqual(['kokoro']);
+  });
+});

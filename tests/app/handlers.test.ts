@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { EVENT_METHOD, METHODS } from '../../src/app/api';
+import { METHODS, SUBSCRIPTIONS } from '../../src/app/api';
 import { buildHandlers } from '../../src/app/handlers';
 
 describe('buildHandlers', () => {
   it('answers every request method, and not the event subscription', () => {
     const h = buildHandlers({ projectsDir: '/data/projects', service: {} as never, record: {} as never, reveal: () => {} });
-    expect(Object.keys(h).sort()).toEqual(METHODS.filter((m) => m !== EVENT_METHOD).sort());
+    expect(Object.keys(h).sort()).toEqual(METHODS.filter((m) => !(m in SUBSCRIPTIONS)).sort());
   });
 
   it('routes a call to the right object', async () => {

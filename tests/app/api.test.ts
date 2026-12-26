@@ -29,6 +29,17 @@ describe('api contract', () => {
   });
 });
 
+describe('model events', () => {
+  it('models.onProgress subscribes on its own channel', () => {
+    let subscribed = '';
+    const api = buildApi(async () => undefined, (ch) => ((subscribed = ch), () => {}));
+    api.models.onProgress(() => {});
+    expect(subscribed).toBe('models:event');
+    api.jobs.onEvent(() => {});
+    expect(subscribed).toBe('jobs:event');
+  });
+});
+
 describe('buildApi errors', () => {
   it("strips Electron's 'Error invoking remote method' wrapper from rejections", async () => {
     const api = buildApi(async () => { throw new Error("Error invoking remote method 'record:start': Error: Microphone access is turned off."); }, () => () => {});

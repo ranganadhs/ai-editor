@@ -1,4 +1,4 @@
-import { METHODS, EVENT_METHOD, type Api } from '../../src/app/api';
+import { METHODS, SUBSCRIPTIONS, type Api } from '../../src/app/api';
 
 type DeepPartial<T> = { [K in keyof T]?: T[K] extends (...a: never[]) => unknown ? T[K] : DeepPartial<T[K]> };
 
@@ -9,7 +9,7 @@ export function fakeApi(overrides: DeepPartial<Api> = {}): Api {
     const [group, method] = path.split('.');
     api[group] ??= {};
     api[group][method] =
-      path === EVENT_METHOD ? () => () => {} : () => Promise.reject(new Error(`not faked: ${path}`));
+      path in SUBSCRIPTIONS ? () => () => {} : () => Promise.reject(new Error(`not faked: ${path}`));
   }
   for (const [group, methods] of Object.entries(overrides)) Object.assign(api[group], methods);
   return api as unknown as Api;

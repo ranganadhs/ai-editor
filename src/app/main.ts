@@ -6,7 +6,7 @@ import { ElectronAudioSource } from '../recorder/audio-electron';
 import { applyRecorderSwitches, BrowserSession } from '../recorder/browserSession';
 import { Recorder } from '../recorder/recorder';
 import { ToneAudio } from '../recorder/toneAudio';
-import { CHANNELS, EVENT_CHANNEL, METHODS, EVENT_METHOD, type JobEvent } from './api';
+import { CHANNELS, EVENT_CHANNEL, METHODS, MODEL_CHANNEL, SUBSCRIPTIONS, type JobEvent, type ModelEvent } from './api';
 import { buildHandlers } from './handlers';
 import { createService } from './service';
 import { fakeStageFns } from './service/fakeStages';
@@ -44,6 +44,7 @@ app.whenReady().then(async () => {
     projectsDir,
     fns: fakeStages ? fakeStageFns() : undefined,
     emit: (e: JobEvent) => ui.webContents.send(EVENT_CHANNEL, e),
+    emitModel: (e: ModelEvent) => ui.webContents.send(MODEL_CHANNEL, e),
     chooseDest: async (defaultName) => {
       const r = await dialog.showSaveDialog(win as never, { defaultPath: join(app.getPath('videos'), defaultName), filters: [{ name: 'MP4 video', extensions: ['mp4'] }] });
       return r.canceled || !r.filePath ? null : r.filePath;
@@ -88,7 +89,7 @@ app.whenReady().then(async () => {
 
   const handlers = buildHandlers({ projectsDir, service, record, reveal: (path) => shell.showItemInFolder(path) });
   for (const path of METHODS) {
-    if (path === EVENT_METHOD) continue;
+    if (path in SUBSCRIPTIONS) continue;
     const h = handlers[path as keyof typeof handlers];
     ipcMain.handle(CHANNELS[path], (e, ...args) => {
       // only our own window may call in (a page that got loaded into the recording browser must not)

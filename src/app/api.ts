@@ -1,8 +1,11 @@
 import type { PipelineEvent } from '../engine/events';
 import type { ProjectStatus } from '../projects/index';
 import type { ScriptReview, TranscriptReview } from '../review/readModels';
+import type { ModelId, ModelInfo } from './service/models';
+import type { ToolCheck } from './service/system';
 import type { GlossaryEntry, ProjectSettings, StageName, ZoomStrength } from '../project/types';
 
+export type { ModelId, ModelInfo, ToolCheck };
 export type { ProjectStatus, ScriptReview, TranscriptReview, ProjectSettings, GlossaryEntry, StageName, ZoomStrength };
 
 export type JobKind = 'process' | 'make' | 'rerender';
@@ -62,6 +65,13 @@ export interface Preview {
   fps: number;
 }
 
+/** Progress of a model download, pushed to the window as it happens. */
+export type ModelEvent =
+  | { type: 'model-progress'; id: ModelId; done: number; total: number }
+  | { type: 'model-done'; id: ModelId }
+  | { type: 'model-paused'; id: ModelId }
+  | { type: 'model-error'; id: ModelId; message: string };
+
 export interface Api {
   projects: {
     list(): Promise<ProjectCard[]>;
@@ -111,6 +121,15 @@ export interface Api {
     voices(): Promise<VoiceInfo[]>;
     voiceSample(voice: string): Promise<string>;
   };
+  models: {
+    status(): Promise<ModelInfo[]>;
+    /** Starts (or resumes) a download and returns at once; progress arrives through `onProgress`. */
+    download(id: ModelId): Promise<void>;
+    pause(id: ModelId): Promise<void>;
+    remove(id: ModelId): Promise<void>;
+    onProgress(cb: (e: ModelEvent) => void): () => void;
+  };
+  system: { check(): Promise<ToolCheck[]> };
   preview: { get(root: string): Promise<Preview> };
   media: {
     export(root: string): Promise<{ saved: string } | { cancelled: true }>;
@@ -132,27 +151,31 @@ const TABLE: Record<ApiPath, null> = {
   'transcript.addTerm': null, 'transcript.removeTerm': null, 'transcript.audioUrl': null,
   'script.get': null, 'script.editBeat': null, 'script.restore': null, 'script.approve': null,
   'settings.get': null, 'settings.set': null, 'settings.voices': null, 'settings.voiceSample': null,
+  'models.status': null, 'models.download': null, 'models.pause': null, 'models.remove': null, 'models.onProgress': null,
+  'system.check': null,
   'preview.get': null, 'media.export': null, 'media.finalUrl': null,
 };
 export const METHODS = Object.keys(TABLE) as ApiPath[];
 
-/** The one method that is a subscription instead of a request. */
+/** The methods that are subscriptions instead of requests, with the channel each listens on. */
+export const SUBSCRIPTIONS: Partial<Record<ApiPath, string>> = { 'jobs.onEvent': 'jobs:event', 'models.onProgress': 'models:event' };
 export const EVENT_METHOD: ApiPath = 'jobs.onEvent';
 export const EVENT_CHANNEL = 'jobs:event';
+export const MODEL_CHANNEL = 'models:event';
 export const CHANNELS = Object.fromEntries(METHODS.map((m) => [m, m.replace('.', ':')])) as Record<ApiPath, string>;
 
 /** Builds the object the renderer sees as `window.api` from two primitives (so tests need no Electron). */
 export function buildApi(
   invoke: (channel: string, ...args: unknown[]) => Promise<unknown>,
-  subscribe: (channel: string, cb: (e: JobEvent) => void) => () => void,
+  subscribe: (channel: string, cb: (e: never) => void) => () => void,
 ): Api {
   const api: Record<string, Record<string, unknown>> = {};
   for (const path of METHODS) {
     const [group, method] = path.split('.');
     api[group] ??= {};
     api[group][method] =
-      path === EVENT_METHOD
-        ? (cb: (e: JobEvent) => void) => subscribe(EVENT_CHANNEL, cb)
+      SUBSCRIPTIONS[path]
+        ? (cb: (e: never) => void) => subscribe(SUBSCRIPTIONS[path]!, cb)
         : (...args: unknown[]) =>
             invoke(CHANNELS[path], ...args).catch((e: unknown) => {
               // Electron wraps every handler error as "Error invoking remote method 'x:y': Error: <message>"
