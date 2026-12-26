@@ -14,3 +14,10 @@ export function formatDay(iso: string, now: Date = new Date()): string {
   if (days < 7) return d.toLocaleDateString('en-US', { weekday: 'short' });
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
+
+/** 487614201 -> "465 MB", 4700000000 -> "4.4 GB" */
+export function formatBytes(n: number): string {
+  const MiB = 1024 ** 2;
+  const GiB = 1024 ** 3;
+  return n >= GiB ? `${(n / GiB).toFixed(1)} GB` : `${Math.round(n / MiB)} MB`;
+}

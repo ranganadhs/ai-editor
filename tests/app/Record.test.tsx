@@ -79,6 +79,29 @@ describe('Record', () => {
     expect(process).toHaveBeenCalledWith('/p/r');
   });
 
+  it('while the recording is being saved the screen keeps saying so, instead of flipping back to the setup form', async () => {
+    let state = running();
+    let finish!: (v: { root: string; srcDurationMs: number; warnings: string[] }) => void;
+    const stop = vi.fn(() => new Promise<{ root: string; srcDurationMs: number; warnings: string[] }>((r) => (finish = r)));
+    const { onNavigate } = setup({ record: { status: async () => state, stop }, jobs: { process: async () => {} } });
+    fireEvent.click(await screen.findByRole('button', { name: /Stop & create clip/ }));
+    await screen.findByText('Saving your recording…');
+    state = idle; // the recorder is no longer running, but the video is still being assembled
+    await new Promise((r) => setTimeout(r, 40));
+    expect(screen.queryByRole('button', { name: 'Start recording' })).toBeNull();
+    expect(screen.getByText('Saving your recording…')).toBeTruthy();
+    finish({ root: '/p/r', srcDurationMs: 42_000, warnings: [] });
+    await waitFor(() => expect(onNavigate).toHaveBeenCalledWith({ name: 'job', root: '/p/r', kind: 'process' }));
+  });
+
+  it('if saving fails the setup form comes back with the reason', async () => {
+    let state = running();
+    setup({ record: { status: async () => state, stop: async () => { state = idle; throw new Error('disk full'); } } });
+    fireEvent.click(await screen.findByRole('button', { name: /Stop & create clip/ }));
+    await screen.findByText(/disk full/);
+    expect(await screen.findByRole('button', { name: 'Start recording' })).toBeTruthy();
+  });
+
   it('a failing stop shows its message and stays on the screen', async () => {
     const { onNavigate } = setup({ record: { status: async () => running(), stop: async () => { throw new Error('disk full'); } } });
     fireEvent.click(await screen.findByRole('button', { name: /Stop & create clip/ }));

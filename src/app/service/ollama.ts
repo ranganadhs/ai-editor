@@ -12,6 +12,8 @@ export interface OllamaDeps {
   pollMs?: number;
   /** Aborts the wait for a starting server, and refuses to start the work. */
   signal?: AbortSignal;
+  /** Set false to run without checking that the writing model is installed (when the job is to install it). */
+  requireModel?: boolean;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -59,7 +61,7 @@ export async function withOllama<T>(run: () => Promise<T>, deps: OllamaDeps = {}
     }
     const names = (list.models ?? []).map((m) => m.name);
     const installed = names.some((n) => n === model || n === `${model}:latest` || n.replace(/:latest$/, '') === model);
-    if (!installed) throw new Error(`The writing model is not installed. Run: ollama pull ${model}`);
+    if (deps.requireModel !== false && !installed) throw new Error(`The writing model is not installed. Run: ollama pull ${model}`);
     stopIfCancelled();
     return await run();
   } finally {

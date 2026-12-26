@@ -5,7 +5,8 @@ export type Route =
   | { name: 'record' }
   | { name: 'job'; root: string; kind?: JobKind }
   | { name: 'review'; root: string; tab: 'heard' | 'script' }
-  | { name: 'export'; root: string };
+  | { name: 'export'; root: string }
+  | { name: 'models'; firstRun?: boolean };
 
 /** Where opening a project leads, decided only from what is on disk plus whether a job is running right now. */
 export function routeForProject(card: ProjectCard): Route {

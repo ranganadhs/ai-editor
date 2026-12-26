@@ -15,7 +15,7 @@ function NavItem({ label, active, disabled, onClick }: { label: string; active?:
   );
 }
 
-export function Sidebar({ route, onHome }: { route: string; onHome: () => void }) {
+export function Sidebar({ route, onHome, onModels }: { route: string; onHome: () => void; onModels: () => void }) {
   const api = useApi();
   const [job, setJob] = useState<JobInfo | null>(null);
   useEffect(() => {
@@ -35,7 +35,7 @@ export function Sidebar({ route, onHome }: { route: string; onHome: () => void }
         <p className="mb-6 px-3 text-lg font-bold">AI Editor</p>
         <nav className="flex flex-col gap-1">
           <NavItem label="Projects" active={route === 'home'} onClick={onHome} />
-          <NavItem label="Models" disabled />
+          <NavItem label="Models" active={route === 'models'} onClick={onModels} />
           <NavItem label="Settings" disabled />
         </nav>
       </div>

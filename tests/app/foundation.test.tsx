@@ -116,14 +116,14 @@ describe('ErrorBoundary', () => {
 });
 
 describe('Sidebar', () => {
-  it('disables Models and Settings, and shows the engine idle until a job runs', async () => {
+  it('enables Models, disables Settings, and shows the engine idle until a job runs', async () => {
     const api = fakeApi({ jobs: { current: async () => null } });
     render(
       <ApiProvider api={api}>
-        <Sidebar route="home" onHome={() => {}} />
+        <Sidebar route="home" onHome={() => {}} onModels={() => {}} />
       </ApiProvider>,
     );
-    expect((screen.getByRole('button', { name: /Models/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: /Models/ }) as HTMLButtonElement).disabled).toBe(false);
     expect((screen.getByRole('button', { name: /Settings/ }) as HTMLButtonElement).disabled).toBe(true);
     await waitFor(() => expect(screen.getByText('Engine idle')).toBeTruthy());
   });
@@ -132,7 +132,7 @@ describe('Sidebar', () => {
     const api = fakeApi({ jobs: { current: async () => ({ root: '/p', kind: 'process', stage: 'transcribe', fraction: 0.5, state: 'running' }) } });
     render(
       <ApiProvider api={api}>
-        <Sidebar route="home" onHome={() => {}} />
+        <Sidebar route="home" onHome={() => {}} onModels={() => {}} />
       </ApiProvider>,
     );
     await waitFor(() => expect(screen.getByText('Engine working')).toBeTruthy());

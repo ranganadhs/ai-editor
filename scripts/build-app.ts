@@ -4,23 +4,33 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runCommand } from '../src/lib/exec';
 import { buildRecorder } from './build-recorder';
+import { buildRender } from './build-render';
 
 /**
  * Bundles the desktop app: Electron main + preload, the React renderer, the Tailwind stylesheet and the html page.
- * `outDir` is only overridden by tests; the real build also bundles the recorder pieces main loads at run time.
+ * `bakedRoot` (packaging) fixes the checkout the engine resolves models, tools and node_modules from.
+ * `outDir` is only overridden by tests and packaging; the real build also bundles the recorder pieces main loads at run time.
  */
-export async function buildApp(root: string, outDir?: string): Promise<string> {
+export async function buildApp(root: string, outDir?: string, opts: { bakedRoot?: string } = {}): Promise<string> {
   const out = outDir ?? resolve(root, 'dist', 'app');
-  if (!outDir) await buildRecorder(root);
+  if (!outDir) {
+    await buildRecorder(root);
+    await buildRender(root); // the app renders with this prebuilt bundle (esbuild cannot run inside it)
+  }
   await mkdir(out, { recursive: true });
   const src = join(root, 'src', 'app');
   const node = { bundle: true, platform: 'node' as const, format: 'cjs' as const, external: ['electron'], logLevel: 'warning' as const };
   // the engine reads import.meta.url to find the package root; in a CommonJS bundle point it at <root>/src/<file>
   const metaUrl = {
     define: { 'import.meta.url': '__aiEditorMetaUrl' },
-    banner: { js: "const __aiEditorMetaUrl = require('node:url').pathToFileURL(require('node:path').join(__dirname, '..', '..', 'src', 'index.js')).href;" },
+    banner: {
+      js: opts.bakedRoot
+        ? // a packaged app lives elsewhere: point at the checkout that holds the models, tools and node_modules
+          `const __aiEditorMetaUrl = ${JSON.stringify(pathToFileURL(join(opts.bakedRoot, 'src', 'index.js')).href)};`
+        : "const __aiEditorMetaUrl = require('node:url').pathToFileURL(require('node:path').join(__dirname, '..', '..', 'src', 'index.js')).href;",
+    },
   };
-  await build({ ...node, ...metaUrl, entryPoints: [join(src, 'main.ts')], outfile: join(out, 'main.cjs') });
+  await build({ ...node, ...metaUrl, external: ['electron', 'esbuild'], entryPoints: [join(src, 'main.ts')], outfile: join(out, 'main.cjs') });
   await build({ ...node, entryPoints: [join(src, 'preload.ts')], outfile: join(out, 'preload.cjs') });
   await build({
     entryPoints: [join(src, 'renderer', 'main.tsx')],

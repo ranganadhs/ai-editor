@@ -1,8 +1,8 @@
 import { dirname, isAbsolute, normalize } from 'node:path';
-import type { Api, ApiPath } from './api';
+import type { Api, ApiPath, ModelId } from './api';
 import type { AppService } from './service';
 
-export type HandlerMap = { [P in Exclude<ApiPath, 'jobs.onEvent'>]: (...args: any[]) => unknown };
+export type HandlerMap = { [P in Exclude<ApiPath, 'jobs.onEvent' | 'models.onProgress'>]: (...args: any[]) => unknown };
 
 /** Every Api request mapped to the object that answers it. The type makes a forgotten method a compile error. */
 /** Every request whose first argument is a project folder. */
@@ -68,6 +68,11 @@ function build(deps: { service: AppService; record: Api['record']; reveal: (path
     'settings.set': (root: string, patch: Parameters<Api['settings']['set']>[1]) => s.settings.set(root, patch),
     'settings.voices': () => s.settings.voices(),
     'settings.voiceSample': (v: string) => s.settings.voiceSample(v),
+    'models.status': () => s.models.status(),
+    'models.download': (id: ModelId) => s.models.download(id),
+    'models.pause': (id: ModelId) => s.models.pause(id),
+    'models.remove': (id: ModelId) => s.models.remove(id),
+    'system.check': () => s.system.check(),
     'preview.get': (root: string) => s.preview.get(root),
     'media.export': (root: string) => s.media.export(root),
     'media.finalUrl': (root: string) => s.media.finalUrl(root),

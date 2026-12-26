@@ -6,12 +6,17 @@ import { ElectronAudioSource } from '../recorder/audio-electron';
 import { applyRecorderSwitches, BrowserSession } from '../recorder/browserSession';
 import { Recorder } from '../recorder/recorder';
 import { ToneAudio } from '../recorder/toneAudio';
-import { CHANNELS, EVENT_CHANNEL, METHODS, EVENT_METHOD, type JobEvent } from './api';
+import { CHANNELS, EVENT_CHANNEL, METHODS, MODEL_CHANNEL, SUBSCRIPTIONS, type JobEvent, type ModelEvent } from './api';
+import { realStageFns } from '../engine/stages';
+import { runPipeline } from '../pipeline';
+import type { StageName } from '../project/types';
 import { buildHandlers } from './handlers';
+import { withBrewPath } from './path';
 import { createService } from './service';
 import { fakeStageFns } from './service/fakeStages';
 import { RecordController } from './service/record';
 
+process.env.PATH = withBrewPath(process.env.PATH);
 applyRecorderSwitches(app);
 
 const flag = (name: string) => process.argv.includes(name);
@@ -22,6 +27,7 @@ const value = (name: string) => {
 const smoke = flag('--smoke');
 const smokeRecordUrl = value('--smoke-record');
 const smokeFlow = flag('--smoke-flow');
+const smokePipelineRoot = value('--smoke-pipeline');
 const shotsDir = value('--screenshot-dir');
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -43,7 +49,9 @@ app.whenReady().then(async () => {
   const service = createService({
     projectsDir,
     fns: fakeStages ? fakeStageFns() : undefined,
-    emit: (e: JobEvent) => ui.webContents.send(EVENT_CHANNEL, e),
+    // events can still arrive while the window closes: never send to a window that is gone
+    emit: (e: JobEvent) => void (!ui.webContents.isDestroyed() && ui.webContents.send(EVENT_CHANNEL, e)),
+    emitModel: (e: ModelEvent) => void (!ui.webContents.isDestroyed() && ui.webContents.send(MODEL_CHANNEL, e)),
     chooseDest: async (defaultName) => {
       const r = await dialog.showSaveDialog(win as never, { defaultPath: join(app.getPath('videos'), defaultName), filters: [{ name: 'MP4 video', extensions: ['mp4'] }] });
       return r.canceled || !r.filePath ? null : r.filePath;
@@ -88,7 +96,7 @@ app.whenReady().then(async () => {
 
   const handlers = buildHandlers({ projectsDir, service, record, reveal: (path) => shell.showItemInFolder(path) });
   for (const path of METHODS) {
-    if (path === EVENT_METHOD) continue;
+    if (path in SUBSCRIPTIONS) continue;
     const h = handlers[path as keyof typeof handlers];
     ipcMain.handle(CHANNELS[path], (e, ...args) => {
       // only our own window may call in (a page that got loaded into the recording browser must not)
@@ -113,6 +121,19 @@ app.whenReady().then(async () => {
   app.on('window-all-closed', () => app.quit());
   // the page calls the api as soon as it loads, so it may only load after every handler is registered
   await ui.webContents.loadFile(join(__dirname, 'index.html'));
+
+  if (smokePipelineRoot) {
+    // test mode: run the real stages from inside this built app, so what the bundle can and cannot do is what gets tested
+    const from = (value('--from') ?? 'transcribe') as StageName;
+    try {
+      const res = await runPipeline(smokePipelineRoot, { from }, realStageFns);
+      console.log('SMOKE ' + JSON.stringify({ ran: res.ran }));
+    } catch (e) {
+      console.log('SMOKE ' + JSON.stringify({ error: (e as Error).message }));
+    }
+    app.exit(0);
+    return;
+  }
 
   if (!smoke && !smokeRecordUrl && !smokeFlow) return;
 
@@ -158,6 +179,8 @@ app.whenReady().then(async () => {
   win.show();
   app.focus({ steal: true });
   await sleep(500);
+  // the app shows its first screen only after the models/tools check settles
+  if (!(await until(`document.querySelector('h1')`, 300))) throw new Error('the first screen never appeared');
   const result: Record<string, unknown> = {};
   result.uiTitle = await ev<string>('document.title');
   result.status = await ev('window.api.record.status()');
@@ -176,7 +199,8 @@ app.whenReady().then(async () => {
     await shot('recording');
     result.recordingStatus = await ev('window.api.record.status()');
     await ev(`window.__click('Stop & create clip')`);
-    await until(`![...document.querySelectorAll('button')].some((b) => b.textContent.includes('Stop'))`, 150);
+    // stopping assembles the video with ffmpeg, which is slow when the machine is busy
+    await until(`!document.querySelector('[aria-label="Page address"]')`, 900); // the Record screen is left once the project is saved
     await sleep(500);
     await shot('done');
     const list = await ev<{ root: string }[]>('window.api.projects.list()');
@@ -194,6 +218,10 @@ app.whenReady().then(async () => {
       screens.push({ name, heading: await ev<string>('window.__h1()') });
     };
     await reach('home', 'Projects', 'flow-1-home');
+    await ev(`window.__click('Models')`);
+    await reach('models', 'Models', 'flow-1b-models');
+    await ev(`window.__click('Projects')`);
+    await reach('home', 'Projects', 'flow-1c-home');
     if (!(await ev<boolean>(`window.__click('Check transcript')`))) throw new Error('no project is waiting for transcript review');
     await reach('heard', 'Check what we heard', 'flow-2-heard');
     await ev(`document.querySelector('[data-unsure="true"]').click()`);

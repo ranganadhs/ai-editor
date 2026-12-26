@@ -13,9 +13,14 @@ import { applyWordEdit, editTranscript, replaceLineText, unsureGroups } from '..
 import { setProjectSettings } from '../../projects/settings';
 import { getPreview } from '../../review/preview';
 import { approveScript } from '../../stages/rewrite';
-import type { Api, JobEvent, JobKind, ProjectCard } from '../api';
+import { join } from 'node:path';
+import { PKG_ROOT } from '../../config';
+import type { Api, JobEvent, JobKind, ModelEvent, ModelId, ProjectCard } from '../api';
 import { JobRunner } from './jobs';
 import { exportClip, VOICES, voiceSample } from './media';
+import { ModelManager } from './models';
+import { findMissing, type PreflightKind } from './preflight';
+import { checkSystem, type ToolCheck } from './system';
 import { serviceStageFns } from './ollama';
 
 const BUSY = 'This project is busy. Wait for it to finish or cancel it.';
@@ -29,6 +34,8 @@ export interface AppService {
   settings: Api['settings'];
   preview: Api['preview'];
   media: Api['media'];
+  models: Omit<Api['models'], 'onProgress'>;
+  system: Api['system'];
   /** True while a job runs. */
   readonly busy: boolean;
   /** Resolves when the background job (if any) has settled. */
@@ -42,6 +49,16 @@ export interface ServiceDeps {
   /** Stage implementations; defaults to the real ones with Ollama started around the rewrite. */
   fns?: StageFns;
   emit: (e: JobEvent) => void;
+  /** Receives download progress for the window. */
+  emitModel?: (e: ModelEvent) => void;
+  /** The model manager (default: the real one, storing models under the package's models folder). */
+  models?: Pick<ModelManager, 'status' | 'download' | 'remove'>;
+  system?: () => Promise<ToolCheck[]>;
+  /**
+   * Checks that a job's models and tools exist; returns a message naming the fix, or null. Defaults to the real check
+   * when the real stages run; with injected stages (tests, smoke runs) there is nothing to check.
+   */
+  preflight?: (kind: PreflightKind) => Promise<string | null>;
   /** Asks where to save the clip (a save dialog); null means the user cancelled. */
   chooseDest?: (defaultName: string) => Promise<string | null>;
 }
@@ -57,6 +74,15 @@ export function createService(deps: ServiceDeps): AppService {
     },
   });
   let last: Promise<unknown> = Promise.resolve();
+  const manager = deps.models ?? new ModelManager({ modelsDir: join(PKG_ROOT, 'models'), isBusy: () => runner.current() !== null });
+  const preflight =
+    deps.preflight ??
+    (deps.fns ? null : async (kind: PreflightKind) => findMissing(kind, await manager.status(), await (deps.system ?? checkSystem)()));
+  const guard = async (kind: PreflightKind) => {
+    const missing = await preflight?.(kind);
+    if (missing) throw new Error(missing);
+  };
+  let downloading: { id: ModelId; abort: AbortController; done: Promise<void> } | null = null;
 
   const assertIdle = (root: string) => {
     if (runner.current()?.root === root) throw new Error(BUSY);
@@ -100,20 +126,24 @@ export function createService(deps: ServiceDeps): AppService {
     },
     jobs: {
       async process(root) {
+        await guard('process');
         start(root, 'process', { auto: false });
       },
       async makeClip(root) {
         const script = await readJson(projectPaths(root).script, ScriptSchema).catch(() => null);
         if (script?.status !== 'approved') throw new Error('Approve the script first.');
+        await guard('make');
         start(root, 'make', { from: 'voice' });
       },
       async rewriteAgain(root) {
         assertIdle(root);
+        await guard('rewrite');
         // the run itself clears the old script; checking first means a refused start deletes nothing
         if (runner.current()) throw new Error('another job is running');
         start(root, 'process', { from: 'rewrite' });
       },
       async rerender(root) {
+        await guard('rerender');
         // the old clip stays until the new one is complete, so a cancelled or failed re-render loses nothing
         start(root, 'rerender', { from: 'zoom', keepFinal: true });
       },
@@ -199,15 +229,55 @@ export function createService(deps: ServiceDeps): AppService {
       },
     },
     get busy() {
-      return runner.current() !== null;
+      return runner.current() !== null || downloading !== null;
     },
+    models: {
+      status: () => manager.status(),
+      async download(id) {
+        if (downloading) throw new Error('A download is already running.');
+        const abort = new AbortController();
+        const emit = deps.emitModel ?? (() => {});
+        let lastSent = 0;
+        const done = manager
+          .download(
+            id,
+            (d, t) => {
+              // thousands of chunks arrive per second; the window needs a few updates per second
+              const now = Date.now();
+              if (d < t && now - lastSent < 120 && lastSent !== 0) return;
+              lastSent = now;
+              emit({ type: 'model-progress', id, done: d, total: t });
+            },
+            abort.signal,
+          )
+          .then(
+            () => emit({ type: 'model-done', id }),
+            // a pause is whatever ended because we aborted it, whatever the error says (a starting server says "cancelled")
+            (e: Error) => emit(abort.signal.aborted || e.message === 'paused' ? { type: 'model-paused', id } : { type: 'model-error', id, message: e.message }),
+          )
+          .finally(() => void (downloading = null));
+        downloading = { id, abort, done };
+      },
+      async pause(id) {
+        if (downloading?.id === id) downloading.abort.abort();
+      },
+      async remove(id) {
+        if (runner.current()) throw new Error('That model is in use by a running job.');
+        if (downloading?.id === id) throw new Error('That model is downloading right now.');
+        await manager.remove(id);
+      },
+    },
+    system: { check: () => (deps.system ?? checkSystem)() },
     async whenIdle() {
       await last;
+      await downloading?.done;
     },
     async shutdown() {
       const job = runner.current();
       if (job) runner.cancel(job.root);
+      downloading?.abort.abort(); // a partial download is kept and resumes next time
       await last;
+      await downloading?.done;
     },
   };
 }
