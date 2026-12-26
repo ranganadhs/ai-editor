@@ -20,6 +20,15 @@ export async function buildRecorder(root: string): Promise<string> {
     outfile: join(out, 'audio-renderer.js'),
     logLevel: 'warning',
   });
+  await build({
+    entryPoints: [join(src, 'dom', 'page.ts')],
+    bundle: true,
+    platform: 'browser',
+    format: 'iife',
+    minify: true,
+    outfile: join(out, 'dom-page.js'),
+    logLevel: 'warning',
+  });
   await copyFile(join(src, 'audio.html'), join(out, 'audio.html'));
 
   return out;
