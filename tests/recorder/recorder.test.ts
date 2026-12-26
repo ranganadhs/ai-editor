@@ -280,6 +280,25 @@ describe.skipIf(!process.env.RUN_INTEGRATION)('Recorder (integration, real ffmpe
     ]);
   }, 60_000);
 
+  it('events.jsonl contains node ids after stop when the DOM capture saw the clicks', async () => {
+    const dom = new FakeDom();
+    dom.summary = { sessions: [], eventCount: 1, replayable: true };
+    dom.onStart = async ({ dir }) => {
+      await mkdir(dir, { recursive: true });
+      const line = { s: 'a', t: 1310, e: { type: 3, timestamp: START + 1310, data: { source: 2, type: 2, id: 77 } } };
+      await writeFile(join(dir, 'events.jsonl'), JSON.stringify(line) + '\n');
+    };
+    const r = await rig({ dom });
+    const { root } = await r.recorder.start({ name: 'Nodes' });
+    r.frames.emit(START + 100, jpegs[0]);
+    r.events.emit(click(START + 1300));
+    r.audio.emit(webm);
+    r.setNow(START + 3000);
+    await r.recorder.stop();
+    const events = await readEvents(join(root, 'raw', 'events.jsonl'));
+    expect(events[0]).toMatchObject({ type: 'click', node: { session: 'a', id: 77 } });
+  }, 60_000);
+
   it('abort then recoverProject rebuilds a valid project from the partial files', async () => {
     const r = await rig({ micStartOffset: 100 });
     const { root } = await r.recorder.start({ name: 'Crashy' });

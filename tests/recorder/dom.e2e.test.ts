@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { DomSessionsFileSchema, readDomEvents } from '../../src/project/dom';
 import { probe } from '../../src/lib/ffmpeg';
 import { projectPaths } from '../../src/project/paths';
-import { readJson } from '../../src/project/store';
+import { readEvents, readJson } from '../../src/project/store';
 import { ProjectMetaSchema } from '../../src/project/types';
 import { runHarness } from './helpers';
 
@@ -30,6 +30,21 @@ describe.skipIf(!process.env.RUN_INTEGRATION)('DOM recording (real Electron)', (
     expect(Object.keys(index).some((u) => u.endsWith('logo.png'))).toBe(true);
 
     expect(await probe(p.video)).toMatchObject({ width: 2560, height: 1440, videoCodec: 'h264' });
+
+    // the click on the button is tied to a node that exists in the recorded page
+    const events = await readEvents(p.events);
+    const buttonClick = events.find((e) => e.type === 'click' && e.selector === 'button#go');
+    expect(buttonClick).toBeDefined();
+    const node = buttonClick?.type === 'click' ? buttonClick.node : undefined;
+    expect(node?.session).toBe(sessions[0].id);
+    const snapshot = lines.find((l) => l.e.type === 2)!.e.data as { node: unknown };
+    const ids = new Set<number>();
+    const walk = (n: any) => {
+      if (typeof n?.id === 'number') ids.add(n.id);
+      for (const c of n?.childNodes ?? []) walk(c);
+    };
+    walk(snapshot.node);
+    expect(ids.has(node!.id)).toBe(true);
   }, 120_000);
 
   it('dom-blockers: a visible canvas makes the page session non-replayable and the video still exists', async () => {

@@ -6,6 +6,7 @@ import type { GlossaryEntry, ProjectMeta } from '../project/types';
 import { finalizeMic, type AudioSource, type MicAccessResult } from './audio';
 import type { FrameSource, PageEventSource } from './browserSession';
 import type { DomCapture, DomSummary } from './dom/domRecorder';
+import { attachNodesOnDisk } from './dom/nodes';
 import { recoverDomSessions, readDomSummary } from './dom/recover';
 import { RecordingClock } from './clock';
 import { RECORDER_DEFAULTS, type RecorderConfig } from './config';
@@ -243,7 +244,15 @@ export class Recorder {
     const problem = await this.closeSources(a);
     this.active = null; // whatever went wrong, the recorder is free again
     if (problem) throw problem;
-    return finishProject(a.root, { endMs, session: a.session, keepRawFrames: this.cfg.keepRawFrames, dom: a.dom });
+    const finished = await finishProject(a.root, { endMs, session: a.session, keepRawFrames: this.cfg.keepRawFrames, dom: a.dom });
+    if (a.dom && a.dom.eventCount > 0) {
+      try {
+        await attachNodesOnDisk(a.rawDir);
+      } catch {
+        finished.warnings.push('Clicks could not be matched to page elements; zoomed shots will use the screen recording.');
+      }
+    }
+    return finished;
   }
 
   /** Stops everything and keeps the partial files; `recoverProject` can rebuild them later. */
