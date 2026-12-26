@@ -1,0 +1,141 @@
+import { appendFile, mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { DomLine, DomSession } from '../../project/dom';
+import type { RecordingClock } from '../clock';
+
+/** The slice of the browser's DevTools connection the recorder needs (so tests can fake it). */
+export interface Cdp {
+  send(method: string, params?: Record<string, unknown>): Promise<any>;
+  /** Subscribes to browser events; returns an unsubscribe function. */
+  on(cb: (method: string, params: any) => void): () => void;
+}
+
+export interface DomSummary {
+  sessions: DomSession[];
+  eventCount: number;
+  /** True when at least one page session can be replayed. */
+  replayable: boolean;
+}
+
+export interface DomCapture {
+  start(ctx: { dir: string; clock: RecordingClock }): Promise<void>;
+  stop(): Promise<DomSummary>;
+}
+
+export interface DomRecorderOptions {
+  /** The bundled page script (dist/recorder/dom-page.js). */
+  pageScript: string;
+  /** Selectors whose text rrweb must mask at capture time (a hook for the privacy tools; empty by default). */
+  maskSelectors?: string[];
+  flushIntervalMs?: number;
+  now?: () => number;
+}
+
+const BINDING = '__aiEditorDom';
+
+interface OpenSession extends DomSession {
+  error: boolean;
+  blockers: string[];
+}
+
+export class DomRecorder implements DomCapture {
+  private dir = '';
+  private clock!: RecordingClock;
+  private off: (() => void) | null = null;
+  private timer: NodeJS.Timeout | null = null;
+  private buffer: string[] = [];
+  private chain: Promise<void> = Promise.resolve();
+  private sessions = new Map<string, OpenSession>();
+  private order: OpenSession[] = [];
+  private eventCount = 0;
+  private running = false;
+
+  constructor(
+    private readonly cdp: Cdp,
+    private readonly opts: DomRecorderOptions,
+  ) {}
+
+  async start(ctx: { dir: string; clock: RecordingClock }): Promise<void> {
+    this.dir = ctx.dir;
+    this.clock = ctx.clock;
+    await mkdir(this.dir, { recursive: true });
+    await writeFile(join(this.dir, 'events.jsonl'), '');
+    this.running = true;
+    this.off = this.cdp.on((method, params) => {
+      if (method === 'Runtime.bindingCalled' && params?.name === BINDING) this.onMessage(String(params.payload));
+    });
+    this.timer = setInterval(() => void this.flush(), this.opts.flushIntervalMs ?? 1000);
+    this.timer.unref?.();
+    await this.cdp.send('Runtime.enable');
+    await this.cdp.send('Runtime.addBinding', { name: BINDING });
+    const preamble = `window.__aiEditorDomOptions=${JSON.stringify({ maskSelectors: this.opts.maskSelectors ?? [] })};`;
+    await this.cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: preamble + this.opts.pageScript });
+  }
+
+  private open(id: string, url: string, startMs: number): OpenSession {
+    const prev = this.order[this.order.length - 1];
+    if (prev) prev.endMs = startMs;
+    const s: OpenSession = { id, url, startMs, endMs: startMs, replayable: true, reasons: [], error: false, blockers: [] };
+    this.sessions.set(id, s);
+    this.order.push(s);
+    return s;
+  }
+
+  private onMessage(payload: string): void {
+    if (!this.running) return;
+    let msg: any;
+    try {
+      msg = JSON.parse(payload);
+    } catch {
+      return;
+    }
+    const id = String(msg.session);
+    if (msg.k === 'start') {
+      if (!this.sessions.has(id)) this.open(id, String(msg.url), this.clock.toT(Number(msg.epochMs)));
+      return;
+    }
+    if (msg.k === 'events') {
+      const events = Array.isArray(msg.events) ? msg.events : [];
+      if (!events.length) return;
+      if (!this.sessions.has(id)) this.open(id, '', this.clock.toT(events[0].timestamp));
+      for (const e of events) {
+        const line: DomLine = { s: id, t: this.clock.toT(e.timestamp), e };
+        this.buffer.push(JSON.stringify(line));
+        this.eventCount++;
+      }
+      return;
+    }
+    const s = this.sessions.get(id);
+    if (!s) return;
+    if (msg.k === 'blockers') s.blockers = Array.isArray(msg.reasons) ? msg.reasons.map(String) : [];
+    else if (msg.k === 'error') s.error = true;
+  }
+
+  private flush(): Promise<void> {
+    const lines = this.buffer.splice(0);
+    this.chain = this.chain.then(async () => {
+      if (lines.length) await appendFile(join(this.dir, 'events.jsonl'), lines.join('\n') + '\n');
+    });
+    return this.chain;
+  }
+
+  private finish(): DomSession[] {
+    return this.order.map((s) => {
+      const reasons = [...s.blockers, ...(s.error ? ['rrweb-error'] : [])];
+      return { id: s.id, url: s.url, startMs: s.startMs, endMs: s.endMs, replayable: reasons.length === 0, reasons };
+    });
+  }
+
+  async stop(): Promise<DomSummary> {
+    this.running = false;
+    this.off?.();
+    this.off = null;
+    if (this.timer) clearInterval(this.timer);
+    await this.flush();
+    const last = this.order[this.order.length - 1];
+    if (last) last.endMs = Math.max(last.startMs, this.clock.toT((this.opts.now ?? Date.now)()));
+    const sessions = this.finish();
+    await writeFile(join(this.dir, 'sessions.json'), JSON.stringify({ sessions }, null, 2));
+    return { sessions, eventCount: this.eventCount, replayable: sessions.some((s) => s.replayable) };
+  }
+}

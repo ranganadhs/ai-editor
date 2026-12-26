@@ -1,0 +1,145 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { mkdtemp, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { RecordingClock } from '../../../src/recorder/clock';
+import { DomRecorder } from '../../../src/recorder/dom/domRecorder';
+import { FakeCdp } from './fakeCdp';
+
+const START = 1_000_000;
+const ev = (offsetMs: number, type = 3) => ({ type, timestamp: START + offsetMs, data: {} });
+
+let cdp: FakeCdp;
+let dir: string;
+let clock: RecordingClock;
+let now: number;
+const make = (opts: Partial<ConstructorParameters<typeof DomRecorder>[1]> = {}) =>
+  new DomRecorder(cdp, { pageScript: '/*PAGE*/', flushIntervalMs: 10_000, now: () => now, ...opts });
+const lines = async () =>
+  (await readFile(join(dir, 'events.jsonl'), 'utf8')).split('\n').filter(Boolean).map((l) => JSON.parse(l));
+
+beforeEach(async () => {
+  cdp = new FakeCdp();
+  dir = join(await mkdtemp(join(tmpdir(), 'dp-domrec-')), 'dom');
+  clock = new RecordingClock();
+  clock.start(START);
+  now = START + 5000;
+});
+
+describe('DomRecorder', () => {
+  it('start injects the page script, adds the binding and enables Runtime', async () => {
+    await make().start({ dir, clock });
+    const methods = cdp.calls.map((c) => c.method);
+    expect(methods).toContain('Runtime.enable');
+    expect(cdp.calls.find((c) => c.method === 'Runtime.addBinding')?.params).toEqual({ name: '__aiEditorDom' });
+    const inject = cdp.calls.find((c) => c.method === 'Page.addScriptToEvaluateOnNewDocument');
+    expect(String(inject?.params.source)).toContain('/*PAGE*/');
+  });
+
+  it('maskSelectors are passed to the page through the options preamble', async () => {
+    await make({ maskSelectors: ['.secret', '#token'] }).start({ dir, clock });
+    const src = String(cdp.calls.find((c) => c.method === 'Page.addScriptToEvaluateOnNewDocument')?.params.source);
+    expect(src).toContain('__aiEditorDomOptions');
+    expect(src).toContain('.secret');
+    expect(src.indexOf('__aiEditorDomOptions')).toBeLessThan(src.indexOf('/*PAGE*/'));
+  });
+
+  it('events are written as {s,t,e} lines with t on the recording clock', async () => {
+    const rec = make();
+    await rec.start({ dir, clock });
+    cdp.page({ k: 'start', session: 'a', url: 'http://x/', epochMs: START + 100 });
+    cdp.page({ k: 'events', session: 'a', events: [ev(100, 2), ev(350)] });
+    await rec.stop();
+    expect(await lines()).toEqual([
+      { s: 'a', t: 100, e: ev(100, 2) },
+      { s: 'a', t: 350, e: ev(350) },
+    ]);
+  });
+
+  it('two documents make two sessions and the first ends where the second starts', async () => {
+    const rec = make();
+    await rec.start({ dir, clock });
+    cdp.page({ k: 'start', session: 'a', url: 'http://x/1', epochMs: START + 100 });
+    cdp.page({ k: 'events', session: 'a', events: [ev(100, 2)] });
+    cdp.page({ k: 'start', session: 'b', url: 'http://x/2', epochMs: START + 2000 });
+    cdp.page({ k: 'events', session: 'b', events: [ev(2000, 2)] });
+    const summary = await rec.stop();
+    expect(summary.sessions.map((s) => [s.id, s.startMs, s.endMs])).toEqual([
+      ['a', 100, 2000],
+      ['b', 2000, 5000],
+    ]);
+  });
+
+  it('a second events batch for the same session id does not create a session', async () => {
+    const rec = make();
+    await rec.start({ dir, clock });
+    cdp.page({ k: 'start', session: 'a', url: 'http://x/', epochMs: START });
+    cdp.page({ k: 'events', session: 'a', events: [ev(0, 2)] });
+    cdp.page({ k: 'events', session: 'a', events: [ev(900)] }); // e.g. after history.pushState
+    expect((await rec.stop()).sessions).toHaveLength(1);
+  });
+
+  it('a blockers message marks the session non-replayable with its reasons; an empty one leaves it replayable', async () => {
+    const rec = make();
+    await rec.start({ dir, clock });
+    cdp.page({ k: 'start', session: 'a', url: 'http://x/', epochMs: START });
+    cdp.page({ k: 'blockers', session: 'a', reasons: ['canvas'], visibleImageUrls: [] });
+    cdp.page({ k: 'start', session: 'b', url: 'http://x/2', epochMs: START + 10 });
+    cdp.page({ k: 'blockers', session: 'b', reasons: [], visibleImageUrls: [] });
+    const { sessions } = await rec.stop();
+    expect(sessions.find((s) => s.id === 'a')).toMatchObject({ replayable: false, reasons: ['canvas'] });
+    expect(sessions.find((s) => s.id === 'b')).toMatchObject({ replayable: true, reasons: [] });
+  });
+
+  it('a later blockers message replaces an earlier one', async () => {
+    const rec = make();
+    await rec.start({ dir, clock });
+    cdp.page({ k: 'start', session: 'a', url: 'http://x/', epochMs: START });
+    cdp.page({ k: 'blockers', session: 'a', reasons: ['canvas'], visibleImageUrls: [] });
+    cdp.page({ k: 'blockers', session: 'a', reasons: [], visibleImageUrls: [] });
+    expect((await rec.stop()).sessions[0].replayable).toBe(true);
+  });
+
+  it('an error message marks the session non-replayable', async () => {
+    const rec = make();
+    await rec.start({ dir, clock });
+    cdp.page({ k: 'start', session: 'a', url: 'http://x/', epochMs: START });
+    cdp.page({ k: 'error', session: 'a', message: 'boom' });
+    expect((await rec.stop()).sessions[0]).toMatchObject({ replayable: false, reasons: ['rrweb-error'] });
+  });
+
+  it('stop writes sessions.json and reports the event count', async () => {
+    const rec = make();
+    await rec.start({ dir, clock });
+    cdp.page({ k: 'start', session: 'a', url: 'http://x/', epochMs: START });
+    cdp.page({ k: 'events', session: 'a', events: [ev(0, 2), ev(10), ev(20)] });
+    const summary = await rec.stop();
+    expect(summary).toMatchObject({ eventCount: 3, replayable: true });
+    const written = JSON.parse(await readFile(join(dir, 'sessions.json'), 'utf8'));
+    expect(written.sessions).toEqual(summary.sessions);
+  });
+
+  it('nothing is written after stop and the listener is removed', async () => {
+    const rec = make();
+    await rec.start({ dir, clock });
+    cdp.page({ k: 'start', session: 'a', url: 'http://x/', epochMs: START });
+    cdp.page({ k: 'events', session: 'a', events: [ev(0, 2)] });
+    await rec.stop();
+    cdp.page({ k: 'events', session: 'a', events: [ev(50)] });
+    expect(await lines()).toHaveLength(1);
+    expect(cdp.listenerCount).toBe(0);
+  });
+
+  it('events that arrive before a start message still form a session', async () => {
+    const rec = make();
+    await rec.start({ dir, clock });
+    cdp.page({ k: 'events', session: 'z', events: [ev(40, 2)] });
+    expect((await rec.stop()).sessions).toMatchObject([{ id: 'z', startMs: 40 }]);
+  });
+
+  it('a recording with no events reports zero and not replayable', async () => {
+    const rec = make();
+    await rec.start({ dir, clock });
+    expect(await rec.stop()).toEqual({ sessions: [], eventCount: 0, replayable: false });
+  });
+});
