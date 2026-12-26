@@ -1,11 +1,19 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import { cleanup, render, screen } from '@testing-library/react';
 import { App } from '../../src/app/renderer/App';
+import { ApiProvider } from '../../src/app/renderer/apiContext';
+import { fakeApi } from './fakeApi';
+
+afterEach(cleanup);
 
 describe('App', () => {
   it('renders the shell with a Projects heading', () => {
-    render(<App />);
+    render(
+      <ApiProvider api={fakeApi({ jobs: { current: async () => null } })}>
+        <App />
+      </ApiProvider>,
+    );
     expect(screen.getByRole('heading', { name: 'Projects' })).toBeTruthy();
   });
 });
