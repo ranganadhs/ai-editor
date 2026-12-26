@@ -43,9 +43,9 @@ describe.skipIf(!process.env.RUN_INTEGRATION)('the whole flow through the real w
     const line = stdout.split('\n').find((l) => l.startsWith('SMOKE '));
     if (code !== 0 || !line) throw new Error(`app failed (exit ${code}): ${(stderr || stdout).split('\n').slice(-8).join(' | ')}`);
     const result = JSON.parse(line.slice(6)) as { screens: { name: string; heading: string }[]; consoleErrors: string[] };
-    expect(result.screens.map((s) => s.heading)).toEqual(['Projects', 'Check what we heard', 'Check the script', 'Export']);
+    expect(result.screens.map((s) => s.heading)).toEqual(['Projects', 'Models', 'Projects', 'Check what we heard', 'Check the script', 'Export']);
     expect(result.consoleErrors).toEqual([]);
-    for (const f of ['flow-1-home', 'flow-2-heard', 'flow-2b-fix', 'flow-3-script', 'flow-4-export']) {
+    for (const f of ['flow-1-home', 'flow-1b-models', 'flow-2-heard', 'flow-2b-fix', 'flow-3-script', 'flow-4-export']) {
       expect((await stat(join(shots, `${f}.png`))).size, f).toBeGreaterThan(5_000);
     }
     console.log(`screenshots in ${shots}`);

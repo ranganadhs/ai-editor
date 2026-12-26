@@ -195,6 +195,10 @@ app.whenReady().then(async () => {
       screens.push({ name, heading: await ev<string>('window.__h1()') });
     };
     await reach('home', 'Projects', 'flow-1-home');
+    await ev(`window.__click('Models')`);
+    await reach('models', 'Models', 'flow-1b-models');
+    await ev(`window.__click('Projects')`);
+    await reach('home', 'Projects', 'flow-1c-home');
     if (!(await ev<boolean>(`window.__click('Check transcript')`))) throw new Error('no project is waiting for transcript review');
     await reach('heard', 'Check what we heard', 'flow-2-heard');
     await ev(`document.querySelector('[data-unsure="true"]').click()`);
