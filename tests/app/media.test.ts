@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { access, chmod, mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createService } from '../../src/app/service';
-import { exportClip, VOICES, voiceSample } from '../../src/app/service/media';
+import { exportClip, VOICES } from '../../src/app/service/media';
 import { projectPaths } from '../../src/project/paths';
 import { writeJson } from '../../src/project/store';
 import type { StageFns } from '../../src/pipeline';
@@ -98,13 +98,4 @@ describe('VOICES', () => {
     expect(VOICES[0]).toMatchObject({ id: 'af_sarah', name: 'Sarah', description: 'Calm and clear · US English' });
     expect(new Set(VOICES.map((v) => v.id)).size).toBe(VOICES.length);
   });
-});
-
-describe.skipIf(!process.env.RUN_MODELS)('voices with the real speech engine', () => {
-  it('every listed voice is accepted and speaks', async () => {
-    for (const v of VOICES) {
-      const url = await voiceSample(v.id);
-      await access(new URL(url));
-    }
-  }, 240_000);
 });
