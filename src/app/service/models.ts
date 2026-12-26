@@ -4,6 +4,8 @@ import { mkdir, open, rm, stat, statfs } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DEFAULTS } from '../../config';
+import { runCommand } from '../../lib/exec';
+import { withOllama } from './ollama';
 
 export type ModelId = 'whisper' | 'kokoro' | 'qwen';
 
@@ -86,6 +88,12 @@ export interface ModelManagerDeps {
   freeBytes?: () => Promise<number>;
   /** Whether Ollama already has this model (looks at Ollama's own folder by default). */
   ollamaHas?: (name: string) => Promise<boolean>;
+  /** True while a job runs: models in use cannot be deleted. */
+  isBusy?: () => boolean;
+  /** Runs `fn` with an Ollama server available (starting and stopping one if needed). Defaults to `withOllama`. */
+  withServer?: <T>(run: () => Promise<T>, signal?: AbortSignal) => Promise<T>;
+  run?: typeof runCommand;
+  ollamaHost?: string;
 }
 
 /** Knows the three models, what is on disk, and how to fetch each one. Files are checksum-verified before they count. */
@@ -238,7 +246,62 @@ export class ModelManager {
     await rename(part, final);
   }
 
-  protected async pullOllama(_e: CatalogEntry, _onProgress: (done: number, total: number) => void, _signal?: AbortSignal): Promise<void> {
-    throw new Error('not implemented yet');
+  protected async pullOllama(e: CatalogEntry, onProgress: (done: number, total: number) => void, signal?: AbortSignal): Promise<void> {
+    const model = e.ollama!;
+    const host = this.deps.ollamaHost ?? DEFAULTS.ollamaHost;
+    const withServer = this.deps.withServer ?? ((run, sig) => withOllama(run, { signal: sig, requireModel: false }));
+    await withServer(async () => {
+      let res: Response;
+      try {
+        res = await this.fetchFn(`${host}/api/pull`, { method: 'POST', body: JSON.stringify({ model, stream: true }), headers: { 'content-type': 'application/json' }, signal });
+      } catch (err) {
+        throw isAbort(err) ? new Error('paused') : err;
+      }
+      if (!res.ok) throw new Error(`Ollama could not start the download (HTTP ${res.status}).`);
+      const layers = new Map<string, { total: number; completed: number }>();
+      let pending = '';
+      const handle = (line: string) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line) as { error?: string; digest?: string; total?: number; completed?: number };
+        if (msg.error) throw new Error(msg.error);
+        if (msg.digest && msg.total) {
+          layers.set(msg.digest, { total: msg.total, completed: msg.completed ?? 0 });
+          let done = 0;
+          let total = 0;
+          for (const l of layers.values()) {
+            done += l.completed;
+            total += l.total;
+          }
+          onProgress(done, total);
+        }
+      };
+      try {
+        for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+          if (signal?.aborted) throw new Error('paused');
+          pending += new TextDecoder().decode(chunk, { stream: true });
+          const lines = pending.split('\n');
+          pending = lines.pop() ?? '';
+          lines.forEach(handle);
+        }
+        handle(pending);
+      } catch (err) {
+        throw isAbort(err) ? new Error('paused') : err;
+      }
+    }, signal);
+  }
+
+  /** Deletes a model's files (and any partial download); an Ollama model is removed with `ollama rm`. */
+  async remove(id: ModelId): Promise<void> {
+    if (this.deps.isBusy?.()) throw new Error('That model is in use by a running job.');
+    const e = this.entry(id);
+    if (e.ollama) {
+      const r = await (this.deps.run ?? runCommand)('ollama', ['rm', e.ollama]);
+      if (r.code !== 0) throw new Error(`Could not remove the model: ${r.stderr.trim() || `ollama exited with ${r.code}`}`);
+      return;
+    }
+    for (const f of e.files ?? []) {
+      await rm(this.path(f), { force: true });
+      await rm(`${this.path(f)}.part`, { force: true });
+    }
   }
 }

@@ -81,3 +81,10 @@ describe('withOllama and cancelling', () => {
     expect(ran).toBe(false);
   });
 });
+
+describe('withOllama without the model check', () => {
+  it('runs even when the model is not installed yet (so it can be pulled)', async () => {
+    const { deps } = rig({ running: true, models: [] });
+    await expect(withOllama(async () => 'pulled', { ...deps, requireModel: false })).resolves.toBe('pulled');
+  });
+});

@@ -141,3 +141,76 @@ describe('ModelManager.download', () => {
     expect(s.calls).toEqual([]);
   });
 });
+
+describe('Ollama-managed model (qwen)', () => {
+  const full: CatalogEntry[] = [...catalog, { id: 'qwen', name: 'Script writer', purpose: 'Writes the narration', license: 'Apache-2.0', files: null, ollama: 'qwen2.5:7b-instruct', approxBytes: 4_700_000_000 }];
+  const ndjson = (lines: object[]) => lines.map((l) => JSON.stringify(l)).join('\n') + '\n';
+  const mk = async (over: { has?: boolean; busy?: boolean; body?: string; run?: (c: string, a: string[]) => Promise<{ code: number; stdout: string; stderr: string }> } = {}) => {
+    const modelsDir = await mkdtemp(join(tmpdir(), 'dp-models-q-'));
+    const calls: { url: string; body?: string }[] = [];
+    const fetchFn = (async (url: string, init?: { body?: string }) => {
+      calls.push({ url, body: init?.body });
+      return new Response(over.body ?? '', { status: 200 });
+    }) as unknown as typeof fetch;
+    const ran: string[] = [];
+    const m = new ModelManager({
+      modelsDir, catalog: full, fetchFn,
+      freeBytes: async () => 10 ** 12,
+      ollamaHas: async () => over.has ?? false,
+      isBusy: () => over.busy ?? false,
+      withServer: async (run) => run(),
+      run: (async (c: string, a: string[]) => (ran.push(`${c} ${a.join(' ')}`), over.run ? over.run(c, a) : { code: 0, stdout: '', stderr: '' })) as never,
+    });
+    return { m, calls, ran, modelsDir };
+  };
+
+  it('is ready when Ollama has it and missing when not', async () => {
+    expect((await (await mk({ has: true })).m.status()).find((s) => s.id === 'qwen')).toMatchObject({ state: 'ready', sizeBytes: 4_700_000_000 });
+    expect((await (await mk()).m.status()).find((s) => s.id === 'qwen')?.state).toBe('missing');
+  });
+
+  it('pulls through the Ollama server and sums progress over its layers', async () => {
+    const body = ndjson([
+      { status: 'pulling manifest' },
+      { status: 'pulling aaa', digest: 'aaa', total: 1000, completed: 250 },
+      { status: 'pulling bbb', digest: 'bbb', total: 3000, completed: 0 },
+      { status: 'pulling aaa', digest: 'aaa', total: 1000, completed: 1000 },
+      { status: 'pulling bbb', digest: 'bbb', total: 3000, completed: 3000 },
+      { status: 'success' },
+    ]);
+    const r = await mk({ body });
+    const seen: number[][] = [];
+    await r.m.download('qwen', (d, t) => seen.push([d, t]));
+    expect(r.calls[0].url).toMatch(/\/api\/pull$/);
+    expect(JSON.parse(r.calls[0].body!)).toEqual({ model: 'qwen2.5:7b-instruct', stream: true });
+    expect(seen.at(-1)).toEqual([4000, 4000]);
+  });
+
+  it('turns an error line from Ollama into an error', async () => {
+    const r = await mk({ body: ndjson([{ status: 'pulling manifest' }, { error: 'pull model manifest: file does not exist' }]) });
+    await expect(r.m.download('qwen', noop)).rejects.toThrow('file does not exist');
+  });
+
+  it('removing it runs `ollama rm`; removing a downloaded model deletes its files and partial files', async () => {
+    const r = await mk();
+    await r.m.remove('qwen');
+    expect(r.ran).toEqual(['ollama rm qwen2.5:7b-instruct']);
+    await mkdir(join(r.modelsDir, 'whisper'), { recursive: true });
+    await writeFile(join(r.modelsDir, 'whisper', 'm.bin'), A);
+    await writeFile(join(r.modelsDir, 'whisper', 'm.bin.part'), 'x');
+    await r.m.remove('whisper');
+    expect(await exists(join(r.modelsDir, 'whisper', 'm.bin'))).toBe(false);
+    expect(await exists(join(r.modelsDir, 'whisper', 'm.bin.part'))).toBe(false);
+  });
+
+  it('a failing `ollama rm` is reported', async () => {
+    const r = await mk({ run: async () => ({ code: 1, stdout: '', stderr: 'model not found' }) });
+    await expect(r.m.remove('qwen')).rejects.toThrow(/model not found/);
+  });
+
+  it('refuses to delete any model while a job is running (Review Focus 4)', async () => {
+    const r = await mk({ busy: true });
+    for (const id of ['whisper', 'kokoro', 'qwen'] as const) await expect(r.m.remove(id)).rejects.toThrow('That model is in use by a running job.');
+    expect(r.ran).toEqual([]);
+  });
+});
