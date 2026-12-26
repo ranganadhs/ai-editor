@@ -44,7 +44,7 @@ describe('projectStatus', () => {
     expect(await projectStatus(await folder(base, 'c', { meta: meta(), transcript: true }))).toBe('transcript-review');
     expect(await projectStatus(await folder(base, 'd', { meta: meta(), transcript: true, script: 'draft' }))).toBe('script-review');
     expect(await projectStatus(await folder(base, 'e', { meta: meta(), transcript: true, script: 'approved', final: true }))).toBe('ready');
-    expect(await projectStatus(await folder(base, 'f', { meta: meta(), transcript: true, script: 'approved' }))).toBe('incomplete');
+    expect(await projectStatus(await folder(base, 'f', { meta: meta(), transcript: true, script: 'approved' }))).toBe('approved');
   });
 
   it('a corrupt project.json gives incomplete instead of throwing', async () => {

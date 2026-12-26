@@ -16,6 +16,7 @@ export function routeForProject(card: ProjectCard): Route {
     case 'script-review':
       return { name: 'review', root: card.root, tab: 'script' };
     case 'ready':
+    case 'approved': // approved but no clip yet: the export screen offers "Make the clip"
       return { name: 'export', root: card.root };
     default:
       return { name: 'home' };

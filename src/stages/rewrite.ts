@@ -223,6 +223,7 @@ export async function runRewrite(
   chat: ChatFn = ollamaChat(DEFAULTS.ollamaModel, DEFAULTS.ollamaHost),
   release: () => Promise<void> = () => releaseOllamaModel(DEFAULTS.ollamaModel, DEFAULTS.ollamaHost),
   report?: (fraction: number | null, detail?: string) => void,
+  signal?: AbortSignal,
 ): Promise<Script> {
   const p = projectPaths(root);
   const meta = await readJson(p.meta, ProjectMetaSchema);
@@ -234,7 +235,10 @@ export async function runRewrite(
       events,
       glossary: meta.glossary,
       chat,
-      onChunk: (done, total) => report?.(done / total, `part ${done} of ${total}`),
+      onChunk: (done, total) => {
+        if (signal?.aborted) throw new Error('cancelled'); // no half-finished script is ever written
+        report?.(done / total, `part ${done} of ${total}`);
+      },
     });
     await writeJson(p.script, script);
     return script;

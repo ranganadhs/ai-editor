@@ -1,5 +1,4 @@
-import { useEffect } from 'react';
-import { STAGE_NAMES } from '../../../project/types';
+import { useEffect, useState } from 'react';
 import type { ProjectCard } from '../../api';
 import { useApi } from '../apiContext';
 import { Banner } from '../components/Banner';
@@ -8,6 +7,9 @@ import { StateView } from '../components/StateView';
 import { formatDay, formatDuration } from '../format';
 import { useAsync } from '../hooks/useAsync';
 import { routeForProject, type Route } from '../router';
+
+// the six pipeline steps, in order (kept here so the renderer never imports engine code)
+const STAGE_NAMES = ['transcribe', 'rewrite', 'voice', 'retime', 'zoom', 'render'] as const;
 
 type Tone = 'ok' | 'warn' | 'accent' | 'muted' | 'error';
 const TONE: Record<Tone, string> = {
@@ -27,6 +29,7 @@ function chip(card: ProjectCard): { text: string; tone: Tone } {
     case 'ready': return { text: 'Ready', tone: 'ok' };
     case 'transcript-review':
     case 'script-review': return { text: 'Needs your review', tone: 'warn' };
+    case 'approved': return { text: 'Ready to make', tone: 'accent' };
     case 'recorded': return { text: 'Not processed yet', tone: 'muted' };
     case 'needs-recovery': return { text: 'Interrupted', tone: 'warn' };
     default: return { text: "Can't be opened", tone: 'error' };
@@ -47,9 +50,13 @@ export function Home({ onNavigate }: { onNavigate: (r: Route) => void }) {
     });
   }, [api, reload]);
 
+  const [problem, setProblem] = useState<string | null>(null);
   const act = async (fn: () => Promise<unknown>) => {
+    setProblem(null);
     try {
       await fn();
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : String(e));
     } finally {
       reload?.();
     }
@@ -64,6 +71,7 @@ export function Home({ onNavigate }: { onNavigate: (r: Route) => void }) {
         </div>
         <Button variant="primary" onClick={() => onNavigate({ name: 'record' })}>New recording</Button>
       </div>
+      {problem && <div className="mb-6"><Banner tone="error" title="That didn’t work">{problem}</Banner></div>}
       <StateView
         state={list}
         isEmpty={(d) => d.length === 0}

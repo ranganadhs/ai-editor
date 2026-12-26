@@ -23,6 +23,7 @@ describe('router', () => {
     ['transcript-review', { name: 'review', root: '/p', tab: 'heard' }],
     ['script-review', { name: 'review', root: '/p', tab: 'script' }],
     ['ready', { name: 'export', root: '/p' }],
+    ['approved', { name: 'export', root: '/p' }],
     ['recorded', { name: 'home' }],
     ['needs-recovery', { name: 'home' }],
     ['incomplete', { name: 'home' }],

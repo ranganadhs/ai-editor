@@ -10,6 +10,8 @@ export interface OllamaDeps {
   /** How long to wait for a freshly started server. */
   waitMs?: number;
   pollMs?: number;
+  /** Aborts the wait for a starting server, and refuses to start the work. */
+  signal?: AbortSignal;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -35,6 +37,10 @@ export async function withOllama<T>(run: () => Promise<T>, deps: OllamaDeps = {}
     }
   };
 
+  const stopIfCancelled = () => {
+    if (deps.signal?.aborted) throw new Error('cancelled');
+  };
+  stopIfCancelled();
   let list = await tags();
   let started: ChildProcess | null = null;
   try {
@@ -45,6 +51,7 @@ export async function withOllama<T>(run: () => Promise<T>, deps: OllamaDeps = {}
       const deadline = Date.now() + waitMs;
       while (!list && Date.now() < deadline) {
         await sleep(pollMs);
+        stopIfCancelled();
         if (spawnError) throw new Error('Ollama is not installed. Install it from ollama.com, then try again.');
         list = await tags();
       }
@@ -53,6 +60,7 @@ export async function withOllama<T>(run: () => Promise<T>, deps: OllamaDeps = {}
     const names = (list.models ?? []).map((m) => m.name);
     const installed = names.some((n) => n === model || n === `${model}:latest` || n.replace(/:latest$/, '') === model);
     if (!installed) throw new Error(`The writing model is not installed. Run: ollama pull ${model}`);
+    stopIfCancelled();
     return await run();
   } finally {
     started?.kill();
@@ -61,5 +69,5 @@ export async function withOllama<T>(run: () => Promise<T>, deps: OllamaDeps = {}
 
 /** The real stage functions with the rewrite wrapped in an Ollama server that lives only as long as the rewrite. */
 export function serviceStageFns(base: StageFns, deps?: OllamaDeps): StageFns {
-  return { ...base, rewrite: (root, ctx) => withOllama(() => base.rewrite(root, ctx), deps) };
+  return { ...base, rewrite: (root, ctx) => withOllama(() => base.rewrite(root, ctx), { ...deps, signal: ctx.signal }) };
 }

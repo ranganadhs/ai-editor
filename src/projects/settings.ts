@@ -4,7 +4,7 @@ import { ProjectMetaSchema, ProjectSettingsSchema, type ProjectMeta, type Projec
 import { invalidateFrom } from '../review/invalidate';
 
 /** Merges `patch` into the project's settings; only outputs that depend on a changed value are discarded. */
-export async function setProjectSettings(root: string, patch: ProjectSettings): Promise<ProjectMeta> {
+export async function setProjectSettings(root: string, patch: ProjectSettings, opts: { keepFinal?: boolean } = {}): Promise<ProjectMeta> {
   patch = ProjectSettingsSchema.parse(patch);
   const p = projectPaths(root);
   const meta = await readJson(p.meta, ProjectMetaSchema);
@@ -17,7 +17,7 @@ export async function setProjectSettings(root: string, patch: ProjectSettings): 
   const voiceChanged = patch.voice !== undefined && patch.voice !== old.voice;
   meta.settings = next;
   await writeJson(p.meta, meta);
-  if (voiceChanged) await invalidateFrom(root, 'voice');
-  else if (zoomChanged) await invalidateFrom(root, 'zoom');
+  if (voiceChanged) await invalidateFrom(root, 'voice', opts);
+  else if (zoomChanged) await invalidateFrom(root, 'zoom', opts);
   return readJson(p.meta, ProjectMetaSchema);
 }

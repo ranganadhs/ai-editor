@@ -45,7 +45,7 @@ async function needsReview(root: string, auto: boolean): Promise<boolean> {
 
 export async function runPipeline(
   root: string,
-  opts: { from?: StageName; auto?: boolean; confidenceThreshold?: number; signal?: AbortSignal },
+  opts: { from?: StageName; auto?: boolean; confidenceThreshold?: number; signal?: AbortSignal; keepFinal?: boolean },
   fns: StageFns,
   onEvent?: (e: PipelineEvent) => void,
 ): Promise<PipelineResult> {
@@ -82,7 +82,7 @@ export async function runPipeline(
     await writeJson(p.meta, m);
   }
   // whatever the first stage produces replaces everything after it: stale output is never shown or reused
-  await invalidateFrom(root, STAGES[start]);
+  await invalidateFrom(root, STAGES[start], { keepFinal: opts.keepFinal });
   if (STAGES[start] === 'transcribe') await rm(join(dirname(p.transcript), 'transcript.original.json'), { force: true });
   for (const stage of STAGES.slice(start)) {
     if (signal.aborted) return cancelled();

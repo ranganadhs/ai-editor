@@ -72,3 +72,15 @@ describe('cancelling a run', () => {
     expect(Date.now() - t0).toBeLessThan(2000);
   });
 });
+
+describe('re-rendering keeps the old clip', () => {
+  it('runPipeline with keepFinal does not delete final.mp4 when starting from zoom', async () => {
+    const { mkdir, writeFile, access } = await import('node:fs/promises');
+    const r = await rig();
+    const p = projectPaths(r.root);
+    await mkdir(p.outDir, { recursive: true });
+    await writeFile(p.final, 'CLIP');
+    await runPipeline(r.root, { from: 'zoom', keepFinal: true }, r.fns, r.onEvent);
+    expect(await access(p.final).then(() => true, () => false)).toBe(true);
+  });
+});

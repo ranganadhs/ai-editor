@@ -22,11 +22,12 @@ export class JobRunner {
     return true;
   }
 
-  async run(root: string, kind: JobKind, opts: { from?: StageName; auto?: boolean }): Promise<PipelineResult> {
+  async run(root: string, kind: JobKind, opts: { from?: StageName; auto?: boolean; keepFinal?: boolean }): Promise<PipelineResult> {
     if (this.active) throw new Error('another job is running');
     const abort = new AbortController();
     const info: JobInfo = { root, kind, stage: null, fraction: null, state: 'running' };
     this.active = { info, abort };
+    let failed = false;
     try {
       return await runPipeline(root, { ...opts, signal: abort.signal }, this.deps.fns, (e) => {
         if (e.type === 'stage-start') {
@@ -38,8 +39,15 @@ export class JobRunner {
           info.fraction = e.fraction;
           info.detail = e.detail;
         }
+        if (e.type === 'error') failed = true;
         this.deps.onEvent({ ...e, root, jobKind: kind });
       });
+    } catch (e) {
+      // a failure before any stage ran (an unreadable project file, say) emits nothing itself: say so, once
+      if (!failed && !abort.signal.aborted) {
+        this.deps.onEvent({ type: 'error', stage: info.stage ?? 'transcribe', message: e instanceof Error ? e.message : String(e), root, jobKind: kind });
+      }
+      throw e;
     } finally {
       this.active = null;
     }

@@ -9,7 +9,7 @@ import { runZoom } from '../stages/zoom';
 /** The real stage implementations, wired to their progress reporting. Used by the CLI and the app. */
 export const realStageFns: StageFns = {
   transcribe: (root, ctx) => runTranscribe(root, undefined, undefined, ctx.report, ctx.signal),
-  rewrite: (root, ctx) => runRewrite(root, undefined, undefined, ctx.report),
+  rewrite: (root, ctx) => runRewrite(root, undefined, undefined, ctx.report, ctx.signal),
   voice: (root, ctx) => runVoice(root, undefined, ctx.report, ctx.signal),
   retime: (root) => runRetime(root),
   zoom: (root) => runZoom(root),

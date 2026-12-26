@@ -87,6 +87,8 @@ export interface Api {
     rerender(root: string): Promise<void>;
     cancel(root: string): Promise<boolean>;
     current(): Promise<JobInfo | null>;
+    /** How the most recent job for this project ended (error, cancelled, done, stopped-for-review), or null. */
+    last(root: string): Promise<JobEvent | null>;
     onEvent(cb: (e: JobEvent) => void): () => void;
   };
   transcript: {
@@ -125,7 +127,7 @@ const TABLE: Record<ApiPath, null> = {
   'record.start': null, 'record.stop': null, 'record.discard': null, 'record.status': null,
   'record.go': null, 'record.back': null, 'record.forward': null, 'record.reload': null, 'record.setViewBounds': null,
   'jobs.process': null, 'jobs.makeClip': null, 'jobs.rewriteAgain': null, 'jobs.rerender': null,
-  'jobs.cancel': null, 'jobs.current': null, 'jobs.onEvent': null,
+  'jobs.cancel': null, 'jobs.current': null, 'jobs.last': null, 'jobs.onEvent': null,
   'transcript.get': null, 'transcript.fixWord': null, 'transcript.setLineText': null,
   'transcript.addTerm': null, 'transcript.removeTerm': null, 'transcript.audioUrl': null,
   'script.get': null, 'script.editBeat': null, 'script.restore': null, 'script.approve': null,
@@ -151,7 +153,12 @@ export function buildApi(
     api[group][method] =
       path === EVENT_METHOD
         ? (cb: (e: JobEvent) => void) => subscribe(EVENT_CHANNEL, cb)
-        : (...args: unknown[]) => invoke(CHANNELS[path], ...args);
+        : (...args: unknown[]) =>
+            invoke(CHANNELS[path], ...args).catch((e: unknown) => {
+              // Electron wraps every handler error as "Error invoking remote method 'x:y': Error: <message>"
+              const msg = e instanceof Error ? e.message : String(e);
+              throw new Error(msg.replace(/^Error invoking remote method '[^']*': (Error: )?/, ''));
+            });
   }
   return api as unknown as Api;
 }

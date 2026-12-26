@@ -29,6 +29,17 @@ describe('api contract', () => {
   });
 });
 
+describe('buildApi errors', () => {
+  it("strips Electron's 'Error invoking remote method' wrapper from rejections", async () => {
+    const api = buildApi(async () => { throw new Error("Error invoking remote method 'record:start': Error: Microphone access is turned off."); }, () => () => {});
+    await expect(api.record.status()).rejects.toThrow(/^Microphone access is turned off\.$/);
+  });
+  it('leaves other messages alone', async () => {
+    const api = buildApi(async () => { throw new Error('plain'); }, () => () => {});
+    await expect(api.record.status()).rejects.toThrow(/^plain$/);
+  });
+});
+
 describe('fakeApi', () => {
   it('rejects unfaked calls by name and honours overrides', async () => {
     await expect(fakeApi().projects.list()).rejects.toThrow('not faked: projects.list');

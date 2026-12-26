@@ -63,3 +63,21 @@ describe('withOllama', () => {
     await expect(withOllama(async () => 'ok', deps)).resolves.toBe('ok');
   });
 });
+
+describe('withOllama and cancelling', () => {
+  it('stops waiting for a starting server when cancelled, says so, and stops what it started', async () => {
+    const { state, deps } = rig({ neverReady: true });
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 40);
+    await expect(withOllama(async () => 'x', { ...deps, waitMs: 5000, signal: ac.signal })).rejects.toThrow('cancelled');
+    expect(state.killed).toBe(1);
+  });
+  it('does not even start the work when already cancelled', async () => {
+    const { deps } = rig({ running: true });
+    const ac = new AbortController();
+    ac.abort();
+    let ran = false;
+    await expect(withOllama(async () => void (ran = true), { ...deps, signal: ac.signal })).rejects.toThrow('cancelled');
+    expect(ran).toBe(false);
+  });
+});

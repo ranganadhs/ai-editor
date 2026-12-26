@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { projectPaths } from '../project/paths';
 import { ProjectMetaSchema, ScriptSchema } from '../project/types';
 
-export type ProjectStatus = 'needs-recovery' | 'recorded' | 'transcript-review' | 'script-review' | 'ready' | 'incomplete';
+/** `approved`: the script is approved but no clip exists yet (a job was cancelled, failed or interrupted). */
+export type ProjectStatus = 'needs-recovery' | 'recorded' | 'transcript-review' | 'script-review' | 'approved' | 'ready' | 'incomplete';
 
 export interface ProjectSummary {
   id: string;
@@ -32,6 +33,7 @@ export async function projectStatus(root: string): Promise<ProjectStatus> {
   if (!(await exists(p.script))) return 'transcript-review';
   const script = ScriptSchema.safeParse(await readJsonLoose(p.script));
   if (script.success && script.data.status === 'draft') return 'script-review';
+  if (script.success) return 'approved';
   return 'incomplete';
 }
 

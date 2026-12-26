@@ -1,10 +1,38 @@
+import { dirname, isAbsolute, normalize } from 'node:path';
 import type { Api, ApiPath } from './api';
 import type { AppService } from './service';
 
 export type HandlerMap = { [P in Exclude<ApiPath, 'jobs.onEvent'>]: (...args: any[]) => unknown };
 
 /** Every Api request mapped to the object that answers it. The type makes a forgotten method a compile error. */
-export function buildHandlers(deps: { service: AppService; record: Api['record']; reveal: (path: string) => void }): HandlerMap {
+/** Every request whose first argument is a project folder. */
+const ROOT_METHODS = new Set<string>([
+  'projects.recover', 'jobs.process', 'jobs.makeClip', 'jobs.rewriteAgain', 'jobs.rerender', 'jobs.cancel', 'jobs.last',
+  'transcript.get', 'transcript.fixWord', 'transcript.setLineText', 'transcript.addTerm', 'transcript.removeTerm', 'transcript.audioUrl',
+  'script.get', 'script.editBeat', 'script.restore', 'script.approve',
+  'settings.get', 'settings.set', 'preview.get', 'media.export', 'media.finalUrl',
+]);
+
+/** A project is a folder directly inside the projects folder; nothing the window sends can point elsewhere. */
+export function isProjectRoot(projectsDir: string, root: unknown): boolean {
+  if (typeof root !== 'string' || !isAbsolute(root) || root.split('/').includes('..')) return false;
+  return normalize(dirname(normalize(root))) === normalize(projectsDir) && normalize(root) !== normalize(projectsDir);
+}
+
+export function buildHandlers(deps: { projectsDir: string; service: AppService; record: Api['record']; reveal: (path: string) => void }): HandlerMap {
+  const map = build(deps);
+  for (const key of Object.keys(map) as (keyof HandlerMap)[]) {
+    if (!ROOT_METHODS.has(key)) continue;
+    const inner = map[key];
+    map[key] = (...args: unknown[]) => {
+      if (!isProjectRoot(deps.projectsDir, args[0])) throw new Error('Not a project folder.');
+      return inner(...args);
+    };
+  }
+  return map;
+}
+
+function build(deps: { service: AppService; record: Api['record']; reveal: (path: string) => void }): HandlerMap {
   const { service: s, record: r } = deps;
   return {
     'projects.list': () => s.projects.list(),
@@ -25,6 +53,7 @@ export function buildHandlers(deps: { service: AppService; record: Api['record']
     'jobs.rerender': (root: string) => s.jobs.rerender(root),
     'jobs.cancel': (root: string) => s.jobs.cancel(root),
     'jobs.current': () => s.jobs.current(),
+    'jobs.last': (root: string) => s.jobs.last(root),
     'transcript.get': (root: string) => s.transcript.get(root),
     'transcript.fixWord': (root: string, i: number, t: string, sim: boolean) => s.transcript.fixWord(root, i, t, sim),
     'transcript.setLineText': (root: string, id: number, t: string) => s.transcript.setLineText(root, id, t),

@@ -77,6 +77,21 @@ describe('Home', () => {
     expect(onNavigate).toHaveBeenCalledWith({ name: 'job', root: '/p/raw', kind: 'process' });
   });
 
+  it('an action that fails shows its message instead of failing silently', async () => {
+    const process = vi.fn(async () => { throw new Error('another job is running'); });
+    const onNavigate = show(fakeApi({ projects: { list: async () => [card('raw', { status: 'recorded' })] }, jobs: { process } }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Process' }));
+    await screen.findByText(/another job is running/);
+    expect(onNavigate).not.toHaveBeenCalled();
+  });
+
+  it('an approved project with no clip yet opens the export screen, where the clip can be made', async () => {
+    const onNavigate = show(fakeApi({ projects: { list: async () => [card('ap', { status: 'approved' })] } }));
+    fireEvent.click(await screen.findByText('ap'));
+    expect(onNavigate).toHaveBeenCalledWith({ name: 'export', root: '/p/ap' });
+    expect(screen.getByText('Ready to make')).toBeTruthy();
+  });
+
   it('an interrupted recording offers Recover, then reloads the list', async () => {
     const recover = vi.fn(async () => {});
     let status: ProjectCard['status'] = 'needs-recovery';

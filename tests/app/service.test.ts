@@ -140,3 +140,57 @@ describe('service: jobs', () => {
     expect(await r.svc.transcript.audioUrl(a.root)).toMatch(/^file:\/\/.*raw\/mic\.wav$/);
   });
 });
+
+describe('service: robustness found in the final review', () => {
+  it('Write it again in one project does not delete its script when another project is busy', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const r = await rig({ transcribe: async () => void (await gate) });
+    const a = await r.make('a', { transcript: words(['x', 0.9]) });
+    const b = await r.make('b', { transcript: words(['hi', 0.9]), script: script('draft') });
+    await r.svc.jobs.process(a.root);
+    await new Promise((res) => setTimeout(res, 20));
+    await expect(r.svc.jobs.rewriteAgain(b.root)).rejects.toThrow('another job is running');
+    expect(await access(b.p.script).then(() => true, () => false)).toBe(true);
+    release();
+    await r.svc.whenIdle();
+  });
+
+  it('jobs.last remembers how the last job for a project ended, so a fast failure is not lost', async () => {
+    const r = await rig({ transcribe: async () => { throw new Error('model missing'); } });
+    const a = await r.make('a', { transcript: words(['x', 0.9]) });
+    await r.svc.jobs.process(a.root);
+    await r.svc.whenIdle();
+    expect(await r.svc.jobs.last(a.root)).toMatchObject({ type: 'error', message: 'model missing' });
+    expect(await r.svc.jobs.last('/elsewhere')).toBeNull();
+  });
+
+  it('a failure before any stage runs still produces an error event', async () => {
+    const r = await rig();
+    const root = join(r.dir, 'ghost'); // no project.json at all
+    await r.svc.jobs.process(root);
+    await r.svc.whenIdle();
+    expect(r.events.some((e) => e.type === 'error' && e.root === root)).toBe(true);
+  });
+
+  it('shutdown cancels the running job and waits for it to finish', async () => {
+    let sawAbort = false;
+    const r = await rig({ transcribe: async () => {} });
+    const fns = { ...({} as object) };
+    void fns;
+    const svc = createService({
+      projectsDir: r.dir,
+      emit: () => {},
+      fns: Object.fromEntries(STAGES.map((n) => [n, async (_root: string, ctx: { signal: AbortSignal }) => {
+        if (n === 'transcribe') await new Promise<void>((res) => ctx.signal.addEventListener('abort', () => ((sawAbort = true), res())));
+      }])) as unknown as StageFns,
+    });
+    const a = await r.make('a', { transcript: words(['x', 0.9]) });
+    await svc.jobs.process(a.root);
+    await new Promise((res) => setTimeout(res, 20));
+    expect(svc.busy).toBe(true);
+    await svc.shutdown();
+    expect(sawAbort).toBe(true);
+    expect(svc.busy).toBe(false);
+  });
+});

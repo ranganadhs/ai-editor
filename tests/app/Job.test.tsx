@@ -133,6 +133,23 @@ describe('Job: failures, cancelling and restarts', () => {
     expect(onNavigate).toHaveBeenCalledWith({ name: 'home' });
   });
 
+  it('Try again after a failed rewrite writes the script again instead of listening again', async () => {
+    const rewriteAgain = vi.fn(async () => {});
+    const process = vi.fn(async () => {});
+    const { send } = setup({ api: { jobs: { rewriteAgain, process } } });
+    await screen.findByText('Transcribing your speech');
+    await send({ type: 'error', stage: 'rewrite', message: 'Ollama is not installed.' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(rewriteAgain).toHaveBeenCalledWith(ROOT));
+    expect(process).not.toHaveBeenCalled();
+  });
+
+  it('an error that happened before the screen opened is still shown (jobs.last)', async () => {
+    const { onNavigate } = setup({ current: null, api: { jobs: { last: async () => ({ type: 'error', stage: 'voice', message: 'voice model files missing', root: ROOT, jobKind: 'make' }) } } });
+    await screen.findByText(/voice model files missing/);
+    expect(onNavigate).not.toHaveBeenCalled();
+  });
+
   it('Cancel asks the engine to stop, says Cancelling…, and goes home on the cancelled event', async () => {
     const cancel = vi.fn(async () => true);
     const { onNavigate, send } = setup({ api: { jobs: { cancel } } });

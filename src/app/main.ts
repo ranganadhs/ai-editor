@@ -86,20 +86,29 @@ app.whenReady().then(async () => {
     },
   });
 
-  const handlers = buildHandlers({ service, record, reveal: (path) => shell.showItemInFolder(path) });
+  const handlers = buildHandlers({ projectsDir, service, record, reveal: (path) => shell.showItemInFolder(path) });
   for (const path of METHODS) {
     if (path === EVENT_METHOD) continue;
     const h = handlers[path as keyof typeof handlers];
-    ipcMain.handle(CHANNELS[path], (_e, ...args) => h(...args));
+    ipcMain.handle(CHANNELS[path], (e, ...args) => {
+      // only our own window may call in (a page that got loaded into the recording browser must not)
+      if (e.sender !== ui.webContents) throw new Error('Not allowed.');
+      return h(...args);
+    });
   }
 
-  // closing the window mid-recording keeps what was captured: wait for the writers before the window goes away
+  // the UI view only ever shows our own page: a dropped file or a link must not replace it
+  ui.webContents.on('will-navigate', (e) => e.preventDefault());
+  ui.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+
+  // closing the window mid-recording keeps what was captured; closing mid-job cancels it and lets it clean up
+  // (stops the Ollama server we started, speech and render processes) before the window goes away
   let closing = false;
   win.on('close', (e) => {
-    if (closing || !record.recording) return;
+    if (closing || (!record.recording && !service.busy)) return;
     e.preventDefault();
     closing = true;
-    void record.shutdown().finally(() => win.close());
+    void Promise.all([record.shutdown(), service.shutdown()]).finally(() => win.close());
   });
   app.on('window-all-closed', () => app.quit());
   // the page calls the api as soon as it loads, so it may only load after every handler is registered

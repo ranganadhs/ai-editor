@@ -6,7 +6,6 @@ import { readJson } from '../../project/store';
 import { ProjectMetaSchema, ScriptSchema, TranscriptSchema, type StageName } from '../../project/types';
 import { listProjects } from '../../projects/index';
 import { recoverProject } from '../../recorder/recorder';
-import { invalidateFrom } from '../../review/invalidate';
 import { addGlossaryTerm, removeGlossaryTerm } from '../../review/glossary';
 import { getScriptReview, getTranscriptReview } from '../../review/readModels';
 import { editBeatText, restoreDropped } from '../../review/script';
@@ -30,8 +29,12 @@ export interface AppService {
   settings: Api['settings'];
   preview: Api['preview'];
   media: Api['media'];
-  /** Resolves when the background job (if any) has settled. Used by tests and by shutdown. */
+  /** True while a job runs. */
+  readonly busy: boolean;
+  /** Resolves when the background job (if any) has settled. */
   whenIdle(): Promise<void>;
+  /** Cancels the running job (if any) and waits until it has stopped and cleaned up (models, servers, child processes). */
+  shutdown(): Promise<void>;
 }
 
 export interface ServiceDeps {
@@ -44,15 +47,24 @@ export interface ServiceDeps {
 }
 
 export function createService(deps: ServiceDeps): AppService {
-  const runner = new JobRunner({ fns: deps.fns ?? serviceStageFns(realStageFns), onEvent: deps.emit });
+  // how the latest job for each project ended: a screen that opens after a fast failure can still show it
+  const lastEnd = new Map<string, JobEvent>();
+  const runner = new JobRunner({
+    fns: deps.fns ?? serviceStageFns(realStageFns),
+    onEvent: (e) => {
+      if (e.type === 'error' || e.type === 'cancelled' || e.type === 'done' || e.type === 'stopped-for-review') lastEnd.set(e.root, e);
+      deps.emit(e);
+    },
+  });
   let last: Promise<unknown> = Promise.resolve();
 
   const assertIdle = (root: string) => {
     if (runner.current()?.root === root) throw new Error(BUSY);
   };
   /** Starts a job and returns at once; progress and failure arrive as events. */
-  const start = (root: string, kind: JobKind, opts: { from?: StageName; auto?: boolean }) => {
+  const start = (root: string, kind: JobKind, opts: { from?: StageName; auto?: boolean; keepFinal?: boolean }) => {
     if (runner.current()) throw new Error('another job is running');
+    lastEnd.delete(root);
     last = runner.run(root, kind, opts).catch(() => {}); // the error event has already been emitted
   };
 
@@ -97,17 +109,22 @@ export function createService(deps: ServiceDeps): AppService {
       },
       async rewriteAgain(root) {
         assertIdle(root);
-        await invalidateFrom(root, 'rewrite');
+        // the run itself clears the old script; checking first means a refused start deletes nothing
+        if (runner.current()) throw new Error('another job is running');
         start(root, 'process', { from: 'rewrite' });
       },
       async rerender(root) {
-        start(root, 'rerender', { from: 'zoom' });
+        // the old clip stays until the new one is complete, so a cancelled or failed re-render loses nothing
+        start(root, 'rerender', { from: 'zoom', keepFinal: true });
       },
       async cancel(root) {
         return runner.cancel(root);
       },
       async current() {
         return runner.current();
+      },
+      async last(root) {
+        return lastEnd.get(root) ?? null;
       },
     },
     transcript: {
@@ -161,7 +178,7 @@ export function createService(deps: ServiceDeps): AppService {
       },
       async set(root, patch) {
         assertIdle(root);
-        return (await setProjectSettings(root, patch)).settings ?? {};
+        return (await setProjectSettings(root, patch, { keepFinal: true })).settings ?? {};
       },
       async voices() {
         return VOICES;
@@ -181,7 +198,15 @@ export function createService(deps: ServiceDeps): AppService {
         return { saved: dest };
       },
     },
+    get busy() {
+      return runner.current() !== null;
+    },
     async whenIdle() {
+      await last;
+    },
+    async shutdown() {
+      const job = runner.current();
+      if (job) runner.cancel(job.root);
       await last;
     },
   };

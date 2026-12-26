@@ -117,7 +117,13 @@ export function Job({ root, kind = 'process', onNavigate }: { root: string; kind
     void api.jobs.current().then(async (job) => {
       if (!alive) return;
       if (!job || job.root !== root) {
-        // nothing is running: the app was restarted, or the job already finished
+        // nothing is running: it may have failed before this screen opened, the app may have restarted, or it finished
+        const ended = await api.jobs.last(root).catch(() => null);
+        if (!alive) return;
+        if (ended?.type === 'error') {
+          setError({ stage: ended.stage, message: ended.message });
+          return;
+        }
         if (!(await openByStatus())) setIdle(true);
         return;
       }
@@ -134,10 +140,19 @@ export function Job({ root, kind = 'process', onNavigate }: { root: string; kind
   }, [api, root, kind]);
 
   const retry = async () => {
+    const failedAt = error;
     setError(null);
     setCards({});
     try {
-      await (kind === 'process' ? api.jobs.process(root) : kind === 'make' ? api.jobs.makeClip(root) : api.jobs.rerender(root));
+      // a failed rewrite is retried as a rewrite: listening again would throw away nothing but would repeat the long step
+      const failedStage = failedAt?.stage;
+      await (kind === 'process'
+        ? failedStage === 'rewrite'
+          ? api.jobs.rewriteAgain(root)
+          : api.jobs.process(root)
+        : kind === 'make'
+          ? api.jobs.makeClip(root)
+          : api.jobs.rerender(root));
     } catch (e) {
       setError({ stage: steps[0].stage, message: e instanceof Error ? e.message : String(e) });
     }

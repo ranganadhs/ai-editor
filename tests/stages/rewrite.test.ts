@@ -368,3 +368,23 @@ describe('ollamaChat options', () => {
     expect(seen.options).toEqual({ temperature: 0, num_ctx: 8192 });
   });
 });
+
+describe('runRewrite and cancelling', () => {
+  it('a cancel during the model call stops before a script is written, and still releases the model', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dp-rw-cancel-'));
+    const p = projectPaths(root);
+    await writeJson(p.meta, { version: 1, viewport: { width: 1280, height: 720, dpr: 1 }, fps: 30, srcDurationMs: 5000, glossary: [], stages: {} });
+    await writeJson(p.transcript, { words: [w('hello', 0, 400)] });
+    await mkdir(join(root, 'raw'), { recursive: true });
+    await writeFile(p.events, '');
+    const ac = new AbortController();
+    const chat: ChatFn = async () => {
+      ac.abort(); // the user pressed Cancel while the model was thinking
+      return JSON.stringify({ beats: [{ id: 0, text: 'Hello.' }] });
+    };
+    let released = false;
+    await expect(runRewrite(root, chat, async () => void (released = true), undefined, ac.signal)).rejects.toThrow('cancelled');
+    expect(released).toBe(true);
+    await expect(readJson(p.script, ScriptSchema)).rejects.toThrow();
+  });
+});
