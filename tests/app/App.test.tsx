@@ -10,7 +10,7 @@ afterEach(cleanup);
 describe('App', () => {
   it('renders the shell with a Projects heading', () => {
     render(
-      <ApiProvider api={fakeApi({ jobs: { current: async () => null } })}>
+      <ApiProvider api={fakeApi({ jobs: { current: async () => null }, projects: { list: async () => [] } })}>
         <App />
       </ApiProvider>,
     );
