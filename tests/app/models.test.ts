@@ -1,0 +1,143 @@
+import { describe, expect, it } from 'vitest';
+import { createHash, randomBytes } from 'node:crypto';
+import { access, mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { CATALOG, ModelManager, type CatalogEntry } from '../../src/app/service/models';
+
+const exists = (p: string) => access(p).then(() => true, () => false);
+const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+
+const A = randomBytes(3500);
+const B = randomBytes(1200);
+const catalog: CatalogEntry[] = [
+  { id: 'whisper', name: 'Speech model', purpose: 'Turns your voice into text', license: 'MIT', ollama: null, files: [{ dir: 'whisper', name: 'm.bin', url: 'https://x.test/m.bin', bytes: A.length, sha256: sha(A) }] },
+  { id: 'kokoro', name: 'Voice', purpose: 'Speaks the narration', license: 'Apache-2.0', ollama: null, files: [{ dir: 'kokoro', name: 'v.onnx', url: 'https://x.test/v.onnx', bytes: B.length, sha256: sha(B) }] },
+];
+
+/** A fetch that serves `content`, honours Range, and can drop the connection after some chunks. */
+function server(content: Buffer, opts: { ignoreRange?: boolean; dropAfterChunks?: number; serve?: Buffer } = {}) {
+  const calls: { url: string; range?: string }[] = [];
+  const fetchFn = (async (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => {
+    const range = init?.headers?.Range;
+    calls.push({ url, range });
+    const m = range && /bytes=(\d+)-/.exec(range);
+    const start = m && !opts.ignoreRange ? Number(m[1]) : 0;
+    const body = (opts.serve ?? content).subarray(start);
+    let sent = 0;
+    let chunks = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (opts.dropAfterChunks !== undefined && chunks >= opts.dropAfterChunks) return controller.error(new Error('network drop'));
+        if (init?.signal?.aborted) return controller.error(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+        if (sent >= body.length) return controller.close();
+        controller.enqueue(new Uint8Array(body.subarray(sent, sent + 1000)));
+        sent += 1000;
+        chunks++;
+      },
+    });
+    return new Response(stream, { status: start > 0 ? 206 : 200, headers: { 'content-length': String(body.length) } });
+  }) as unknown as typeof fetch;
+  return { fetchFn, calls };
+}
+
+async function rig(over: { free?: number } = {}) {
+  const modelsDir = await mkdtemp(join(tmpdir(), 'dp-models-'));
+  const mk = (fetchFn: typeof fetch) => new ModelManager({ modelsDir, catalog, fetchFn, freeBytes: async () => over.free ?? 10 ** 12, ollamaHas: async () => false });
+  return { modelsDir, mk };
+}
+const noop = () => {};
+
+describe('CATALOG', () => {
+  it('lists the three models with pinned checksums', () => {
+    expect(CATALOG.map((c) => c.id)).toEqual(['whisper', 'kokoro', 'qwen']);
+    expect(CATALOG[0].files?.[0].sha256).toBe('c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d');
+    expect(CATALOG[1].files?.map((f) => f.bytes)).toEqual([325505369, 28214398]);
+    expect(CATALOG[2].ollama).toBe('qwen2.5:7b-instruct');
+  });
+});
+
+describe('ModelManager.status', () => {
+  it('is missing, then ready once the right bytes are in place', async () => {
+    const r = await rig();
+    const m = r.mk(server(A).fetchFn);
+    expect((await m.status()).find((s) => s.id === 'whisper')).toMatchObject({ state: 'missing', bytesOnDisk: 0 });
+    await mkdir(join(r.modelsDir, 'whisper'), { recursive: true });
+    await writeFile(join(r.modelsDir, 'whisper', 'm.bin'), A);
+    expect((await m.status()).find((s) => s.id === 'whisper')).toMatchObject({ state: 'ready', bytesOnDisk: A.length });
+  });
+
+  it('a file with the right size but wrong bytes is not ready (Review Focus 2)', async () => {
+    const r = await rig();
+    await mkdir(join(r.modelsDir, 'whisper'), { recursive: true });
+    await writeFile(join(r.modelsDir, 'whisper', 'm.bin'), randomBytes(A.length));
+    expect((await r.mk(server(A).fetchFn).status()).find((s) => s.id === 'whisper')?.state).toBe('missing');
+  });
+});
+
+describe('ModelManager.download', () => {
+  it('downloads, verifies and reports progress up to the total', async () => {
+    const r = await rig();
+    const seen: number[][] = [];
+    await r.mk(server(A).fetchFn).download('whisper', (d, t) => seen.push([d, t]));
+    expect(await readFile(join(r.modelsDir, 'whisper', 'm.bin'))).toEqual(A);
+    expect(await exists(join(r.modelsDir, 'whisper', 'm.bin.part'))).toBe(false);
+    expect(seen.at(-1)).toEqual([A.length, A.length]);
+    expect(seen.every(([d], i) => i === 0 || d >= seen[i - 1][0])).toBe(true);
+  });
+
+  it('resumes an interrupted download from its .part file (Review Focus 1)', async () => {
+    const r = await rig();
+    const first = server(A, { dropAfterChunks: 1 });
+    await expect(r.mk(first.fetchFn).download('whisper', noop)).rejects.toThrow('network drop');
+    const part = join(r.modelsDir, 'whisper', 'm.bin.part');
+    expect((await stat(part)).size).toBe(1000);
+    expect((await r.mk(first.fetchFn).status()).find((s) => s.id === 'whisper')).toMatchObject({ state: 'partial', bytesOnDisk: 1000 });
+    const second = server(A);
+    await r.mk(second.fetchFn).download('whisper', noop);
+    expect(second.calls[0].range).toBe('bytes=1000-');
+    expect(await readFile(join(r.modelsDir, 'whisper', 'm.bin'))).toEqual(A);
+  });
+
+  it('starts over when the server ignores the Range request', async () => {
+    const r = await rig();
+    await expect(r.mk(server(A, { dropAfterChunks: 1 }).fetchFn).download('whisper', noop)).rejects.toThrow();
+    await r.mk(server(A, { ignoreRange: true }).fetchFn).download('whisper', noop);
+    expect(await readFile(join(r.modelsDir, 'whisper', 'm.bin'))).toEqual(A);
+  });
+
+  it('rejects damaged bytes, removes the partial file and says so (Review Focus 2)', async () => {
+    const r = await rig();
+    const bad = server(A, { serve: randomBytes(A.length) });
+    await expect(r.mk(bad.fetchFn).download('whisper', noop)).rejects.toThrow('checksum mismatch');
+    expect(await exists(join(r.modelsDir, 'whisper', 'm.bin'))).toBe(false);
+    expect(await exists(join(r.modelsDir, 'whisper', 'm.bin.part'))).toBe(false);
+    expect((await r.mk(bad.fetchFn).status()).find((s) => s.id === 'whisper')?.state).toBe('missing');
+  });
+
+  it('checks free disk space before asking the server for anything (Review Focus 5)', async () => {
+    const r = await rig({ free: 100 });
+    const s = server(A);
+    await expect(r.mk(s.fetchFn).download('whisper', noop)).rejects.toThrow(/Not enough disk space/);
+    expect(s.calls).toEqual([]);
+  });
+
+  it('pausing (abort) keeps the partial file and rejects with "paused"', async () => {
+    const r = await rig();
+    const ac = new AbortController();
+    const p = r.mk(server(A).fetchFn).download('whisper', (d) => d >= 1000 && ac.abort(), ac.signal);
+    await expect(p).rejects.toThrow('paused');
+    expect((await r.mk(server(A).fetchFn).status()).find((s) => s.id === 'whisper')?.state).toBe('partial');
+    await r.mk(server(A).fetchFn).download('whisper', noop);
+    expect(await readFile(join(r.modelsDir, 'whisper', 'm.bin'))).toEqual(A);
+  });
+
+  it('an already complete model downloads nothing', async () => {
+    const r = await rig();
+    await mkdir(join(r.modelsDir, 'whisper'), { recursive: true });
+    await writeFile(join(r.modelsDir, 'whisper', 'm.bin'), A);
+    const s = server(A);
+    await r.mk(s.fetchFn).download('whisper', noop);
+    expect(s.calls).toEqual([]);
+  });
+});
