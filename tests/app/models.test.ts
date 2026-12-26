@@ -214,3 +214,17 @@ describe('Ollama-managed model (qwen)', () => {
     expect(r.ran).toEqual([]);
   });
 });
+
+describe.skipIf(!process.env.RUN_NETWORK)('real network download', () => {
+  it('downloads the real voices file, verifies its checksum, and resumes after a cut-off', async () => {
+    const voices = CATALOG.find((c) => c.id === 'kokoro')!.files!.find((f) => f.name === 'voices-v1.0.bin')!;
+    const only: CatalogEntry[] = [{ id: 'kokoro', name: 'Voice', purpose: '', license: '', ollama: null, files: [voices] }];
+    const modelsDir = await mkdtemp(join(tmpdir(), 'dp-models-net-'));
+    const m = new ModelManager({ modelsDir, catalog: only });
+    const ac = new AbortController();
+    await expect(m.download('kokoro', (d) => d > 5_000_000 && ac.abort(), ac.signal)).rejects.toThrow('paused');
+    expect((await m.status())[0].state).toBe('partial');
+    await m.download('kokoro', noop);
+    expect((await m.status())[0]).toMatchObject({ state: 'ready', bytesOnDisk: voices.bytes });
+  }, 300_000);
+});
