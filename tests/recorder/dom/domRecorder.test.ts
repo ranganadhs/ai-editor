@@ -142,4 +142,43 @@ describe('DomRecorder', () => {
     await rec.start({ dir, clock });
     expect(await rec.stop()).toEqual({ sessions: [], eventCount: 0, replayable: false });
   });
+
+  it('stop writes assets.json and marks a session non-replayable when a stylesheet could not be saved', async () => {
+    const rec = make();
+    await rec.start({ dir, clock });
+    expect(cdp.calls.map((c) => c.method)).toContain('Network.enable');
+    cdp.page({ k: 'start', session: 'a', url: 'http://x/', epochMs: START });
+    cdp.page({ k: 'events', session: 'a', events: [ev(0, 2)] });
+    cdp.answers.set('Network.getResponseBody', () => ({ body: Buffer.from('PNG').toString('base64'), base64Encoded: true }));
+    cdp.emit('Network.requestWillBeSent', { requestId: 'i', type: 'Image', request: { url: 'http://x/logo.png' } });
+    cdp.emit('Network.responseReceived', { requestId: 'i', type: 'Image', response: { url: 'http://x/logo.png', status: 200, mimeType: 'image/png' } });
+    cdp.emit('Network.loadingFinished', { requestId: 'i' });
+    cdp.emit('Network.requestWillBeSent', { requestId: 'c', type: 'Stylesheet', request: { url: 'http://x/app.css' } });
+    cdp.emit('Network.loadingFailed', { requestId: 'c', errorText: 'net::ERR_FAILED' });
+    const summary = await rec.stop();
+    const index = JSON.parse(await readFile(join(dir, 'assets.json'), 'utf8'));
+    expect(Object.keys(index)).toEqual(['http://x/logo.png']);
+    expect(summary.sessions[0]).toMatchObject({ replayable: false, reasons: ['asset-missing:Stylesheet'] });
+  });
+
+  it('a missing asset of one page does not block another page', async () => {
+    const rec = make();
+    await rec.start({ dir, clock });
+    cdp.page({ k: 'start', session: 'a', url: 'http://x/', epochMs: START });
+    cdp.emit('Network.requestWillBeSent', { requestId: 'c', type: 'Font', request: { url: 'http://x/f.woff2' } });
+    cdp.emit('Network.loadingFailed', { requestId: 'c', errorText: 'x' });
+    cdp.page({ k: 'start', session: 'b', url: 'http://x/2', epochMs: START + 50 });
+    const { sessions } = await rec.stop();
+    expect(sessions.map((s) => [s.id, s.replayable])).toEqual([['a', false], ['b', true]]);
+  });
+
+  it('a visible image that could not be saved blocks the session that showed it', async () => {
+    const rec = make();
+    await rec.start({ dir, clock });
+    cdp.page({ k: 'start', session: 'a', url: 'http://x/', epochMs: START });
+    cdp.emit('Network.requestWillBeSent', { requestId: 'm', type: 'Image', request: { url: 'http://x/hero.png' } });
+    cdp.emit('Network.loadingFailed', { requestId: 'm', errorText: 'x' });
+    cdp.page({ k: 'blockers', session: 'a', reasons: [], visibleImageUrls: ['http://x/hero.png'] });
+    expect((await rec.stop()).sessions[0]).toMatchObject({ replayable: false, reasons: ['asset-missing:Image'] });
+  });
 });

@@ -2,6 +2,7 @@ import { appendFile, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DomLine, DomSession } from '../../project/dom';
 import type { RecordingClock } from '../clock';
+import { AssetStore, sessionReplayable, type MissingAsset } from './assets';
 
 /** The slice of the browser's DevTools connection the recorder needs (so tests can fake it). */
 export interface Cdp {
@@ -27,6 +28,9 @@ export interface DomRecorderOptions {
   pageScript: string;
   /** Selectors whose text rrweb must mask at capture time (a hook for the privacy tools; empty by default). */
   maskSelectors?: string[];
+  /** Caps for saved page assets (defaults 10 MB each, 500 MB in all). */
+  maxAssetBytes?: number;
+  maxTotalAssetBytes?: number;
   flushIntervalMs?: number;
   now?: () => number;
 }
@@ -36,6 +40,7 @@ const BINDING = '__aiEditorDom';
 interface OpenSession extends DomSession {
   error: boolean;
   blockers: string[];
+  visibleImageUrls: string[];
 }
 
 export class DomRecorder implements DomCapture {
@@ -49,6 +54,7 @@ export class DomRecorder implements DomCapture {
   private order: OpenSession[] = [];
   private eventCount = 0;
   private running = false;
+  private assets: AssetStore | null = null;
 
   constructor(
     private readonly cdp: Cdp,
@@ -64,6 +70,13 @@ export class DomRecorder implements DomCapture {
     this.off = this.cdp.on((method, params) => {
       if (method === 'Runtime.bindingCalled' && params?.name === BINDING) this.onMessage(String(params.payload));
     });
+    this.assets = new AssetStore(
+      this.cdp,
+      join(this.dir, 'assets'),
+      { maxAssetBytes: this.opts.maxAssetBytes ?? 10_000_000, maxTotalBytes: this.opts.maxTotalAssetBytes ?? 500_000_000 },
+      () => this.order[this.order.length - 1]?.id ?? null,
+    );
+    await this.assets.attach();
     this.timer = setInterval(() => void this.flush(), this.opts.flushIntervalMs ?? 1000);
     this.timer.unref?.();
     await this.cdp.send('Runtime.enable');
@@ -75,7 +88,7 @@ export class DomRecorder implements DomCapture {
   private open(id: string, url: string, startMs: number): OpenSession {
     const prev = this.order[this.order.length - 1];
     if (prev) prev.endMs = startMs;
-    const s: OpenSession = { id, url, startMs, endMs: startMs, replayable: true, reasons: [], error: false, blockers: [] };
+    const s: OpenSession = { id, url, startMs, endMs: startMs, replayable: true, reasons: [], error: false, blockers: [], visibleImageUrls: [] };
     this.sessions.set(id, s);
     this.order.push(s);
     return s;
@@ -107,7 +120,10 @@ export class DomRecorder implements DomCapture {
     }
     const s = this.sessions.get(id);
     if (!s) return;
-    if (msg.k === 'blockers') s.blockers = Array.isArray(msg.reasons) ? msg.reasons.map(String) : [];
+    if (msg.k === 'blockers') {
+      s.blockers = Array.isArray(msg.reasons) ? msg.reasons.map(String) : [];
+      s.visibleImageUrls = Array.isArray(msg.visibleImageUrls) ? msg.visibleImageUrls.map(String) : [];
+    }
     else if (msg.k === 'error') s.error = true;
   }
 
@@ -119,10 +135,12 @@ export class DomRecorder implements DomCapture {
     return this.chain;
   }
 
-  private finish(): DomSession[] {
+  private finish(missing: MissingAsset[]): DomSession[] {
     return this.order.map((s) => {
-      const reasons = [...s.blockers, ...(s.error ? ['rrweb-error'] : [])];
-      return { id: s.id, url: s.url, startMs: s.startMs, endMs: s.endMs, replayable: reasons.length === 0, reasons };
+      const blockers = [...s.blockers, ...(s.error ? ['rrweb-error'] : [])];
+      const mine = missing.filter((m) => m.session === s.id);
+      const { replayable, reasons } = sessionReplayable(blockers, s.visibleImageUrls, mine);
+      return { id: s.id, url: s.url, startMs: s.startMs, endMs: s.endMs, replayable, reasons };
     });
   }
 
@@ -134,7 +152,9 @@ export class DomRecorder implements DomCapture {
     await this.flush();
     const last = this.order[this.order.length - 1];
     if (last) last.endMs = Math.max(last.startMs, this.clock.toT((this.opts.now ?? Date.now)()));
-    const sessions = this.finish();
+    const { index, missing } = (await this.assets?.close()) ?? { index: {}, missing: [] };
+    await writeFile(join(this.dir, 'assets.json'), JSON.stringify(index, null, 2));
+    const sessions = this.finish(missing);
     await writeFile(join(this.dir, 'sessions.json'), JSON.stringify({ sessions }, null, 2));
     return { sessions, eventCount: this.eventCount, replayable: sessions.some((s) => s.replayable) };
   }
