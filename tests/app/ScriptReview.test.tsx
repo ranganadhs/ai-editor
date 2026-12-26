@@ -148,6 +148,11 @@ describe('ScriptReview', () => {
     expect(onNavigate).toHaveBeenCalledWith({ name: 'job', root: ROOT, kind: 'make' });
   });
 
+  it('says "1 line", not "1 lines"', async () => {
+    setup({}, { ...base(), beats: [base().beats[0]], dropped: [], summary: { lines: 1, seconds: 4 } });
+    await screen.findByText('1 line · about 4 seconds of narration');
+  });
+
   it('shows the summary and a failing load with Retry; the first tab goes back to the transcript', async () => {
     const a = setup();
     await screen.findByText('2 lines · about 58 seconds of narration');

@@ -29,7 +29,7 @@ export function WordFixPopover({ original, suggestions, similarCount, onApply, o
   };
 
   return (
-    <div role="dialog" aria-label="Fix this word" onKeyDown={(e) => e.key === 'Escape' && onClose()} className="fixed left-1/2 top-40 z-10 w-[420px] -translate-x-1/2 rounded-2xl border border-accent bg-surface p-5 shadow-2xl">
+    <div role="dialog" aria-label="Fix a word" onKeyDown={(e) => e.key === 'Escape' && onClose()} className="fixed left-1/2 top-40 z-10 w-[420px] -translate-x-1/2 rounded-2xl border border-accent bg-surface p-5 shadow-2xl">
       <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Fix this word</p>
       <div className="mb-4 flex items-center rounded-lg border border-accent bg-bg px-3">
         <input

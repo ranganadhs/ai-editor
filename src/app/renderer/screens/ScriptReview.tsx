@@ -193,7 +193,7 @@ export function ScriptReview({ root, onNavigate }: { root: string; onNavigate: (
                 </div>
                 <div className="flex items-center justify-between border-t border-line px-8 py-4">
                   <div>
-                    <p className="text-sm font-semibold">{`${review.summary.lines} lines · about ${review.summary.seconds} seconds of narration`}</p>
+                    <p className="text-sm font-semibold">{`${review.summary.lines} ${review.summary.lines === 1 ? 'line' : 'lines'} · about ${review.summary.seconds} seconds of narration`}</p>
                     <p className="text-xs text-muted">Nothing is voiced or rendered until you approve.</p>
                   </div>
                   <div className="flex gap-3">

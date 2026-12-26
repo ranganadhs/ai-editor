@@ -21,6 +21,7 @@ const value = (name: string) => {
 };
 const smoke = flag('--smoke');
 const smokeRecordUrl = value('--smoke-record');
+const smokeFlow = flag('--smoke-flow');
 const shotsDir = value('--screenshot-dir');
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -35,7 +36,7 @@ app.whenReady().then(async () => {
   ui.setBounds({ x: 0, y: 0, width: content.width, height: content.height });
 
   const fakeAudio = !!process.env.AI_EDITOR_FAKE_AUDIO;
-  const fakeStages = !!process.env.AI_EDITOR_FAKE_STAGES || !!smokeRecordUrl;
+  const fakeStages = !!process.env.AI_EDITOR_FAKE_STAGES || !!smokeRecordUrl || smokeFlow;
   const projectsDir = process.env.AI_EDITOR_PROJECTS ?? join(app.getPath('userData'), 'projects');
   await mkdir(projectsDir, { recursive: true });
 
@@ -104,10 +105,13 @@ app.whenReady().then(async () => {
   // the page calls the api as soon as it loads, so it may only load after every handler is registered
   await ui.webContents.loadFile(join(__dirname, 'index.html'));
 
-  if (!smoke && !smokeRecordUrl) return;
+  if (!smoke && !smokeRecordUrl && !smokeFlow) return;
 
   // ---- test modes: drive the real UI, save screenshots, print one result line ----
-  const ev = <T>(js: string): Promise<T> => ui.webContents.executeJavaScript(js);
+  const ev = <T>(js: string): Promise<T> =>
+    ui.webContents.executeJavaScript(js).catch((e: Error) => {
+      throw new Error(`${e.message} — while running: ${js.trim().slice(0, 140)}`);
+    });
   const shot = async (name: string) => {
     if (!shotsDir) return;
     await mkdir(shotsDir, { recursive: true });
@@ -129,8 +133,16 @@ app.whenReady().then(async () => {
     }
     return false;
   };
+  const consoleErrors: string[] = [];
+  ui.webContents.on('console-message', (...args: unknown[]) => {
+    // Electron passes either (event, level, message, ...) or one details object, depending on version
+    const d = (args.length === 1 ? args[0] : { level: args[1], message: args[2] }) as { level?: string | number; message?: string };
+    if (d.level === 'error' || d.level === 3) consoleErrors.push(String(d.message));
+  });
   const helpers = `
     window.__click = (text) => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === text); if (!b) return false; b.click(); return true; };
+    window.__fillAria = (label, v) => { const i = document.querySelector('[aria-label="' + label + '"]'); if (!i) return false; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, v); i.dispatchEvent(new Event('input', { bubbles: true })); return true; };
+    window.__h1 = () => (document.querySelector('h1') || {}).textContent || '';
     window.__fill = (label, v) => { const l = [...document.querySelectorAll('label')].find((x) => x.textContent.startsWith(label)); const i = l && l.querySelector('input'); if (!i) return false; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, v); i.dispatchEvent(new Event('input', { bubbles: true })); return true; };
     true`;
 
@@ -161,6 +173,35 @@ app.whenReady().then(async () => {
     const list = await ev<{ root: string }[]>('window.api.projects.list()');
     result.root = list[0]?.root ?? null;
     result.bodyText = await ev<string>('document.body.innerText');
+  }
+  if (smokeFlow) {
+    // Home -> Check what we heard (fix a word) -> Check the script (approve) -> Export, through the real window
+    await ev(helpers);
+    const screens: { name: string; heading: string }[] = [];
+    const reach = async (name: string, headingText: string, shotName: string) => {
+      if (!(await until(`window.__h1() === ${JSON.stringify(headingText)}`, 200))) throw new Error(`never reached "${headingText}" (saw "${await ev<string>('window.__h1()')}")`);
+      await sleep(400);
+      await shot(shotName);
+      screens.push({ name, heading: await ev<string>('window.__h1()') });
+    };
+    await reach('home', 'Projects', 'flow-1-home');
+    if (!(await ev<boolean>(`window.__click('Check transcript')`))) throw new Error('no project is waiting for transcript review');
+    await reach('heard', 'Check what we heard', 'flow-2-heard');
+    await ev(`document.querySelector('[data-unsure="true"]').click()`);
+    if (!(await until(`document.querySelector('[role="dialog"]')`))) throw new Error('the fix box did not open');
+    await shot('flow-2b-fix');
+    await ev(`window.__fillAria('Fix this word', 'customer')`);
+    await ev(`window.__click('Apply')`);
+    if (!(await until(`!document.querySelector('[role="dialog"]')`))) throw new Error('the fix box did not close');
+    await ev(`window.__click('Looks right — write the script')`);
+    await reach('script', 'Check the script', 'flow-3-script');
+    await ev(`window.__click('Approve & make the clip')`);
+    if (!(await until(`[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Export MP4')`, 300))) throw new Error('the export screen never appeared');
+    await sleep(800);
+    await shot('flow-4-export');
+    screens.push({ name: 'export', heading: await ev<string>(`(document.querySelector('h2') || {}).textContent || ''`) });
+    result.screens = screens;
+    result.consoleErrors = consoleErrors;
   }
   console.log('SMOKE ' + JSON.stringify(result));
   app.exit(0);
