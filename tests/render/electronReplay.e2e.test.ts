@@ -104,6 +104,15 @@ describe.skipIf(!process.env.RUN_INTEGRATION)('ElectronReplayBackend on the reco
     expect(pctDiff(before, after, { x: 0, y: 0, w: W, h: 270 })).toBeLessThan(0.001); // header and toolbar unchanged
   }, 180_000);
 
+  it('a moment before the page was first drawn is refused, so the render uses the video for it', async () => {
+    const s = sessions.find((x) => pageOf(x) === 'dashboard.html')!;
+    const r = await replay(root, [at('dashboard.html', s.startMs - 2000), at('dashboard.html', t('dashboard-loaded'))]);
+    expect(r.errors[0]).toMatch(/before the page was first drawn/);
+    expect(r.files[0]).toBeNull();
+    expect(r.errors[1]).toBeNull(); // the next request is unaffected
+    expect(r.files[1]).toBeTruthy();
+  }, 180_000);
+
   it('a seek past the end of a session shows its last state', async () => {
     const s = sessions.find((x) => pageOf(x) === 'settings.html')!;
     const r = await replay(root, [at('settings.html', s.endMs - 50), at('settings.html', s.endMs + 60_000)]);

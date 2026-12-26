@@ -9,6 +9,8 @@ interface Replay {
   win: BrowserWindow;
   /** rrweb time of the recording's t=0, minus the first event's time: offset = srcMs + this. */
   epochMinusFirst: number;
+  /** Offset (ms after the first event) of the full snapshot: nothing can be drawn before it. */
+  snapshotOffset: number;
   dsf: number | null;
 }
 
@@ -100,7 +102,9 @@ export class ElectronReplayBackend implements ReplayBackend {
 
     const last = lines[lines.length - 1];
     const epoch = last.e.timestamp - last.t; // rrweb (wall clock) time of the recording's t = 0
-    return { win, epochMinusFirst: epoch - lines[0].e.timestamp, dsf: null };
+    const snapshot = lines.find((l) => l.e.type === 2);
+    if (!snapshot) throw new Error(`page session ${sessionId} has no full snapshot to replay`);
+    return { win, epochMinusFirst: epoch - lines[0].e.timestamp, snapshotOffset: snapshot.e.timestamp - lines[0].e.timestamp, dsf: null };
   }
 
   async capture(req: DomFrameRequest): Promise<Buffer> {
@@ -120,8 +124,11 @@ export class ElectronReplayBackend implements ReplayBackend {
       await dbg.sendCommand('Emulation.setDeviceMetricsOverride', { width: this.viewport.width, height: this.viewport.height, deviceScaleFactor: dsf, mobile: false });
       r.dsf = dsf;
     }
-    const converged: boolean = await r.win.webContents.executeJavaScript(`window.__replay.seek(${Math.max(0, req.srcMs + r.epochMinusFirst)})`);
-    if (!converged) this.log(`page session ${req.session}: the page did not settle at ${req.srcMs} ms; using the closest state`);
+    const offset = req.srcMs + r.epochMinusFirst;
+    // an unfinished or blank frame must not be mistaken for the page: refuse, and the caller uses the recorded video
+    if (offset < r.snapshotOffset) throw new Error(`page session ${req.session}: ${req.srcMs} ms is before the page was first drawn`);
+    const converged: boolean = await r.win.webContents.executeJavaScript(`window.__replay.seek(${offset})`);
+    if (!converged) throw new Error(`page session ${req.session}: the replayed page did not settle at ${req.srcMs} ms`);
     const shot = await dbg.sendCommand('Page.captureScreenshot', {
       format: 'jpeg',
       quality: 92,

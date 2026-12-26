@@ -33,19 +33,28 @@ app
     const logs: string[] = [];
     const backend = new ElectronReplayBackend({ dir: p.domDir, sessions }, meta.viewport, __dirname, (l) => logs.push(l));
     await mkdir(out, { recursive: true });
-    const files: string[] = [];
+    const files: (string | null)[] = [];
+    const errors: (string | null)[] = [];
     const values: unknown[] = [];
     for (let i = 0; i < requests.length; i++) {
       const { eval: js, probe, ...req } = requests[i];
-      if (js) await backend.evaluate(req.session, js);
-      const buf = await backend.capture(req);
-      const file = join(out, `${i}.jpg`);
-      await writeFile(file, buf);
-      files.push(file);
-      // a read taken from the replayed page at the moment that was just captured
-      values.push(probe ? await backend.evaluate(req.session, probe) : null);
+      try {
+        if (js) await backend.evaluate(req.session, js);
+        const buf = await backend.capture(req);
+        const file = join(out, `${i}.jpg`);
+        await writeFile(file, buf);
+        files.push(file);
+        errors.push(null);
+        // a read taken from the replayed page at the moment that was just captured
+        values.push(probe ? await backend.evaluate(req.session, probe) : null);
+      } catch (e) {
+        // a refused capture is an answer, not a crash: the render falls back to the recorded video for that moment
+        files.push(null);
+        errors.push((e as Error).message);
+        values.push(null);
+      }
     }
-    const result = { files, values, served: backend.served, blocked: backend.blocked, logs };
+    const result = { files, errors, values, served: backend.served, blocked: backend.blocked, logs };
     await backend.close();
     console.log('RESULT ' + JSON.stringify(result));
     app.exit(0);

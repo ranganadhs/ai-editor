@@ -10,7 +10,9 @@ import type { DomFrameRequest } from '../../src/render/domFrames';
 // Shared by the replay end-to-end tests: run the replay harness in a real Electron, and measure what it drew.
 export type Request = DomFrameRequest & { eval?: string; probe?: string };
 export interface ReplayResult {
-  files: string[];
+  /** one per request: the image file, or null when that capture failed (see `errors`) */
+  files: (string | null)[];
+  errors: (string | null)[];
   values: unknown[];
   served: string[];
   blocked: string[];
@@ -38,8 +40,8 @@ export async function replay(root: string, requests: Request[]): Promise<ReplayR
 
 export const W = 1280;
 export const H = 720;
-export const rgb = (file: string): Buffer =>
-  execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-vf', `scale=${W}:${H}`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { maxBuffer: 200_000_000 });
+export const rgb = (file: string | null): Buffer =>
+  execFileSync('ffmpeg', ['-v', 'error', '-i', file ?? (() => { throw new Error('that capture failed'); })(), '-vf', `scale=${W}:${H}`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { maxBuffer: 200_000_000 });
 export const videoFrame = (video: string, atSec: number, filter: string): Buffer =>
   execFileSync('ffmpeg', ['-v', 'error', '-ss', String(atSec), '-i', video, '-frames:v', '1', '-vf', filter, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { maxBuffer: 200_000_000 });
 
