@@ -75,6 +75,44 @@ describe('ModelManager.status', () => {
   });
 });
 
+describe('ModelManager verification cache', () => {
+  const hashing = async () => {
+    const r = await rig();
+    await mkdir(join(r.modelsDir, 'whisper'), { recursive: true });
+    await writeFile(join(r.modelsDir, 'whisper', 'm.bin'), A);
+    let calls = 0;
+    const mk = () => new ModelManager({ modelsDir: r.modelsDir, catalog, fetchFn: server(A).fetchFn, freeBytes: async () => 10 ** 12, ollamaHas: async () => false, hashFile: async (p) => (calls++, sha(await readFile(p))) });
+    return { r, mk, count: () => calls };
+  };
+
+  it('hashes a file once, and a later launch trusts that result (the same size and modification time)', async () => {
+    const { mk, count } = await hashing();
+    expect((await mk().status()).find((s) => s.id === 'whisper')?.state).toBe('ready');
+    expect(count()).toBe(1);
+    expect((await mk().status()).find((s) => s.id === 'whisper')?.state).toBe('ready'); // a new manager = a new app launch
+    expect(count()).toBe(1);
+  });
+
+  it('hashes again when the file has been changed', async () => {
+    const { r, mk, count } = await hashing();
+    await mk().status();
+    await new Promise((res) => setTimeout(res, 15));
+    await writeFile(join(r.modelsDir, 'whisper', 'm.bin'), randomBytes(A.length)); // same size, new bytes, new mtime
+    expect((await mk().status()).find((s) => s.id === 'whisper')?.state).toBe('missing');
+    expect(count()).toBe(2);
+  });
+
+  it('a file that was just downloaded and verified is not hashed again by the next status()', async () => {
+    const r = await rig();
+    let calls = 0;
+    const m = new ModelManager({ modelsDir: r.modelsDir, catalog, fetchFn: server(A).fetchFn, freeBytes: async () => 10 ** 12, ollamaHas: async () => false, hashFile: async (p) => (calls++, sha(await readFile(p))) });
+    await m.download('whisper', noop);
+    const afterDownload = calls;
+    await m.status();
+    expect(calls).toBe(afterDownload);
+  });
+});
+
 describe('ModelManager.download', () => {
   it('downloads, verifies and reports progress up to the total', async () => {
     const r = await rig();

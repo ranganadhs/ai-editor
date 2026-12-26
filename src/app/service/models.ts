@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
-import { mkdir, open, rm, stat, statfs } from 'node:fs/promises';
+import { mkdir, open, readFile, rm, stat, statfs, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DEFAULTS } from '../../config';
@@ -88,6 +88,8 @@ export interface ModelManagerDeps {
   freeBytes?: () => Promise<number>;
   /** Whether Ollama already has this model (looks at Ollama's own folder by default). */
   ollamaHas?: (name: string) => Promise<boolean>;
+  /** SHA-256 of a file (injectable so tests can count how often files are read). */
+  hashFile?: (path: string) => Promise<string>;
   /** True while a job runs: models in use cannot be deleted. */
   isBusy?: () => boolean;
   /** Runs `fn` with an Ollama server available (starting and stopping one if needed). Defaults to `withOllama`. */
@@ -101,6 +103,8 @@ export class ModelManager {
   protected readonly catalog: CatalogEntry[];
   protected readonly fetchFn: typeof fetch;
   private readonly verifiedCache = new Set<string>();
+  /** What an earlier run already checked: `<dir>/<name>` -> size and modification time at that moment. */
+  private known: Record<string, { size: number; mtimeMs: number }> | null = null;
 
   constructor(protected readonly deps: ModelManagerDeps) {
     this.catalog = deps.catalog ?? CATALOG;
@@ -117,14 +121,37 @@ export class ModelManager {
     return join(this.deps.modelsDir, f.dir, f.name);
   }
 
+  private get knownFile() {
+    return join(this.deps.modelsDir, '.verified.json');
+  }
+
+  private async loadKnown() {
+    if (!this.known) this.known = JSON.parse(await readFile(this.knownFile, 'utf8').catch(() => '{}'));
+    return this.known!;
+  }
+
+  private async remember(f: FileSpec, st: { size: number; mtimeMs: number }) {
+    const known = await this.loadKnown();
+    known[`${f.dir}/${f.name}`] = { size: st.size, mtimeMs: st.mtimeMs };
+    await mkdir(this.deps.modelsDir, { recursive: true });
+    await writeFile(this.knownFile, JSON.stringify(known)).catch(() => {}); // best effort: only saves time next launch
+  }
+
+  /** True when the file has the right size and checksum. A result is remembered across launches while size and mtime stay the same. */
   private async verified(f: FileSpec): Promise<boolean> {
     const path = this.path(f);
     const st = await stat(path).catch(() => null);
     if (!st || st.size !== f.bytes) return false;
     const key = `${path}:${st.size}:${st.mtimeMs}`;
     if (this.verifiedCache.has(key)) return true;
-    if ((await sha256File(path)) !== f.sha256) return false;
+    const before = (await this.loadKnown())[`${f.dir}/${f.name}`];
+    if (before && before.size === st.size && before.mtimeMs === st.mtimeMs) {
+      this.verifiedCache.add(key);
+      return true;
+    }
+    if ((await (this.deps.hashFile ?? sha256File)(path)) !== f.sha256) return false;
     this.verifiedCache.add(key);
+    await this.remember(f, st);
     return true;
   }
 
@@ -239,12 +266,13 @@ export class ModelManager {
       }
     }
     const size = (await stat(part)).size;
-    if (size !== f.bytes || (await sha256File(part)) !== f.sha256) {
+    if (size !== f.bytes || (await (this.deps.hashFile ?? sha256File)(part)) !== f.sha256) {
       await rm(part, { force: true });
       throw new Error('The download was damaged (checksum mismatch). Try again.');
     }
     const { rename } = await import('node:fs/promises');
     await rename(part, final);
+    await this.remember(f, await stat(final)); // just verified: the next status() need not read it again
   }
 
   protected async pullOllama(e: CatalogEntry, onProgress: (done: number, total: number) => void, signal?: AbortSignal): Promise<void> {

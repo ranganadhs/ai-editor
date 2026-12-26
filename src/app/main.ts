@@ -179,6 +179,8 @@ app.whenReady().then(async () => {
   win.show();
   app.focus({ steal: true });
   await sleep(500);
+  // the app shows its first screen only after the models/tools check settles
+  if (!(await until(`document.querySelector('h1')`, 300))) throw new Error('the first screen never appeared');
   const result: Record<string, unknown> = {};
   result.uiTitle = await ev<string>('document.title');
   result.status = await ev('window.api.record.status()');
