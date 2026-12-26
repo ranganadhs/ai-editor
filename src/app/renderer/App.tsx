@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Home } from './screens/Home';
+import { Export } from './screens/Export';
 import { Heard } from './screens/Heard';
 import { Job } from './screens/Job';
 import { Record } from './screens/Record';
@@ -26,7 +27,7 @@ export function App() {
           ) : route.name === 'review' ? (
             <ScriptReview key={route.root} root={route.root} onNavigate={setRoute} />
           ) : (
-            <p className="p-8 text-muted">Coming up: {route.name}</p>
+            <Export key={route.root} root={route.root} onNavigate={setRoute} />
           )}
         </main>
       </div>
