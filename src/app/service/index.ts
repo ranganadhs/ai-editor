@@ -19,6 +19,7 @@ import type { Api, JobEvent, JobKind, ModelEvent, ModelId, ProjectCard } from '.
 import { JobRunner } from './jobs';
 import { exportClip, VOICES, voiceSample } from './media';
 import { ModelManager } from './models';
+import { findMissing, type PreflightKind } from './preflight';
 import { checkSystem, type ToolCheck } from './system';
 import { serviceStageFns } from './ollama';
 
@@ -53,6 +54,11 @@ export interface ServiceDeps {
   /** The model manager (default: the real one, storing models under the package's models folder). */
   models?: Pick<ModelManager, 'status' | 'download' | 'remove'>;
   system?: () => Promise<ToolCheck[]>;
+  /**
+   * Checks that a job's models and tools exist; returns a message naming the fix, or null. Defaults to the real check
+   * when the real stages run; with injected stages (tests, smoke runs) there is nothing to check.
+   */
+  preflight?: (kind: PreflightKind) => Promise<string | null>;
   /** Asks where to save the clip (a save dialog); null means the user cancelled. */
   chooseDest?: (defaultName: string) => Promise<string | null>;
 }
@@ -69,6 +75,13 @@ export function createService(deps: ServiceDeps): AppService {
   });
   let last: Promise<unknown> = Promise.resolve();
   const manager = deps.models ?? new ModelManager({ modelsDir: join(PKG_ROOT, 'models'), isBusy: () => runner.current() !== null });
+  const preflight =
+    deps.preflight ??
+    (deps.fns ? null : async (kind: PreflightKind) => findMissing(kind, await manager.status(), await (deps.system ?? checkSystem)()));
+  const guard = async (kind: PreflightKind) => {
+    const missing = await preflight?.(kind);
+    if (missing) throw new Error(missing);
+  };
   let downloading: { id: ModelId; abort: AbortController; done: Promise<void> } | null = null;
 
   const assertIdle = (root: string) => {
@@ -113,20 +126,24 @@ export function createService(deps: ServiceDeps): AppService {
     },
     jobs: {
       async process(root) {
+        await guard('process');
         start(root, 'process', { auto: false });
       },
       async makeClip(root) {
         const script = await readJson(projectPaths(root).script, ScriptSchema).catch(() => null);
         if (script?.status !== 'approved') throw new Error('Approve the script first.');
+        await guard('make');
         start(root, 'make', { from: 'voice' });
       },
       async rewriteAgain(root) {
         assertIdle(root);
+        await guard('rewrite');
         // the run itself clears the old script; checking first means a refused start deletes nothing
         if (runner.current()) throw new Error('another job is running');
         start(root, 'process', { from: 'rewrite' });
       },
       async rerender(root) {
+        await guard('rerender');
         // the old clip stays until the new one is complete, so a cancelled or failed re-render loses nothing
         start(root, 'rerender', { from: 'zoom', keepFinal: true });
       },

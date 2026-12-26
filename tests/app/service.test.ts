@@ -276,3 +276,33 @@ describe('service: models and system', () => {
     expect(manager.removed).toEqual(['kokoro']);
   });
 });
+
+describe('service: pre-flight (Review Focus 3)', () => {
+  const MSG = 'Missing: Whisper (speech to text) — brew install whisper-cpp';
+  it('refuses to start a job whose requirements are missing, before touching anything', async () => {
+    const kinds: string[] = [];
+    const r = await rig();
+    const a = await r.make('a', { transcript: words(['x', 0.9]), script: script('approved') });
+    const svc = createService({
+      projectsDir: r.dir,
+      emit: (e) => r.events.push(e),
+      fns: Object.fromEntries(STAGES.map((n) => [n, async () => void kinds.push(n)])) as unknown as StageFns,
+      preflight: async (kind) => (kinds.push(`check:${kind}`), MSG),
+    });
+    await expect(svc.jobs.process(a.root)).rejects.toThrow(MSG);
+    await expect(svc.jobs.rewriteAgain(a.root)).rejects.toThrow(MSG);
+    await expect(svc.jobs.makeClip(a.root)).rejects.toThrow(MSG);
+    await expect(svc.jobs.rerender(a.root)).rejects.toThrow(MSG);
+    expect(kinds).toEqual(['check:process', 'check:rewrite', 'check:make', 'check:rerender']);
+    expect(await access(a.p.script).then(() => true, () => false)).toBe(true); // rewriteAgain deleted nothing
+    expect(r.events).toEqual([]);
+  });
+
+  it('starts normally when nothing is missing', async () => {
+    const r = await rig();
+    const a = await r.make('a', { transcript: words(['x', 0.9]) });
+    const svc = createService({ projectsDir: r.dir, emit: () => {}, fns: Object.fromEntries(STAGES.map((n) => [n, async () => {}])) as unknown as StageFns, preflight: async () => null });
+    await svc.jobs.process(a.root);
+    await svc.whenIdle();
+  });
+});
