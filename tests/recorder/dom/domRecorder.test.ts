@@ -181,4 +181,35 @@ describe('DomRecorder', () => {
     cdp.page({ k: 'blockers', session: 'a', reasons: [], visibleImageUrls: ['http://x/hero.png'] });
     expect((await rec.stop()).sessions[0]).toMatchObject({ replayable: false, reasons: ['asset-missing:Image'] });
   });
+
+  it('start enables Page before injecting the script', async () => {
+    await make().start({ dir, clock });
+    const methods = cdp.calls.map((c) => c.method);
+    expect(methods.indexOf('Page.enable')).toBeGreaterThanOrEqual(0);
+    expect(methods.indexOf('Page.enable')).toBeLessThan(methods.indexOf('Page.addScriptToEvaluateOnNewDocument'));
+  });
+
+  it('stop removes the injected script and the binding so the next recording does not run it twice', async () => {
+    cdp.answers.set('Page.addScriptToEvaluateOnNewDocument', () => ({ identifier: '7' }));
+    const rec = make();
+    await rec.start({ dir, clock });
+    await rec.stop();
+    expect(cdp.calls.find((c) => c.method === 'Page.removeScriptToEvaluateOnNewDocument')?.params).toEqual({ identifier: '7' });
+    expect(cdp.calls.find((c) => c.method === 'Runtime.removeBinding')?.params).toEqual({ name: '__aiEditorDom' });
+  });
+
+  it('the same recorder can record twice and the second recording starts clean', async () => {
+    const rec = make();
+    await rec.start({ dir, clock });
+    cdp.page({ k: 'start', session: 'a', url: 'http://x/', epochMs: START });
+    cdp.page({ k: 'events', session: 'a', events: [ev(0, 2), ev(5)] });
+    await rec.stop();
+    const dir2 = join(dir, '..', 'dom2');
+    await rec.start({ dir: dir2, clock });
+    cdp.page({ k: 'start', session: 'b', url: 'http://x/2', epochMs: START });
+    cdp.page({ k: 'events', session: 'b', events: [ev(0, 2)] });
+    const second = await rec.stop();
+    expect(second.sessions.map((x) => x.id)).toEqual(['b']);
+    expect(second.eventCount).toBe(1);
+  });
 });

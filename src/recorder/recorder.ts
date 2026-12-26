@@ -5,6 +5,8 @@ import { readEvents, writeJson } from '../project/store';
 import type { GlossaryEntry, ProjectMeta } from '../project/types';
 import { finalizeMic, type AudioSource, type MicAccessResult } from './audio';
 import type { FrameSource, PageEventSource } from './browserSession';
+import type { DomCapture, DomSummary } from './dom/domRecorder';
+import { recoverDomSessions, readDomSummary } from './dom/recover';
 import { RecordingClock } from './clock';
 import { RECORDER_DEFAULTS, type RecorderConfig } from './config';
 import { EventLogWriter, type RawPageEvent } from './eventLog';
@@ -22,6 +24,8 @@ export interface RecorderDeps {
   events: PageEventSource;
   nav?: NavigationSource;
   audio: AudioSource;
+  /** Records the pages themselves next to the video; optional (a recording without it is pixel-only). */
+  dom?: DomCapture;
   /** Checked before anything is created; the caller wires `ensureMicAccess` here. */
   micAccess?: () => Promise<MicAccessResult>;
   now?: () => number;
@@ -32,6 +36,8 @@ export interface RecorderDeps {
 interface SessionFile {
   name: string;
   viewport: { width: number; height: number };
+  /** Device pixels per CSS pixel of the recorded video; missing in files written before 2x capture (meaning 1). */
+  dpr?: number;
   fps: number;
   glossary: GlossaryEntry[];
   clockStartEpochMs: number;
@@ -49,6 +55,7 @@ interface Active {
   session: SessionFile;
   counts: { clicks: number; typing: number; pages: number };
   recent: { t: number; text: string }[];
+  dom: DomSummary | null;
 }
 
 async function readFrames(rawDir: string): Promise<FrameRef[]> {
@@ -71,7 +78,7 @@ type Finished = { root: string; meta: ProjectMeta; warnings: string[] };
 
 async function finishProject(
   root: string,
-  opts: { endMs?: number; session: SessionFile; keepRawFrames?: boolean },
+  opts: { endMs?: number; session: SessionFile; keepRawFrames?: boolean; dom?: DomSummary | null },
 ): Promise<Finished> {
   const rawDir = join(root, 'raw');
   const { session } = opts;
@@ -95,17 +102,20 @@ async function finishProject(
     const lastEventT = events.reduce((m, e) => Math.max(m, e.t), 0);
     endMs = Math.max(frames[frames.length - 1].t + 1000, lastEventT, micMs);
   }
-  await assembleVideo(rawDir, frames, endMs, session.viewport, session.fps);
+  const dpr = session.dpr ?? 1;
+  const pixels = { width: session.viewport.width * dpr, height: session.viewport.height * dpr };
+  await assembleVideo(rawDir, frames, endMs, pixels, session.fps);
   const { durationMs } = await probe(join(rawDir, 'video.mp4'));
   const meta: ProjectMeta = {
     version: 1,
     name: session.name,
-    viewport: { ...session.viewport, dpr: 1 },
+    viewport: { ...session.viewport, dpr },
     fps: session.fps,
     srcDurationMs: durationMs,
     glossary: session.glossary,
     stages: {},
   };
+  if (opts.dom) meta.domRecording = opts.dom.eventCount > 0;
   await writeJson(join(root, 'project.json'), meta);
 
   // the video exists now, so the raw frames (about 66 MB per minute) are no longer needed
@@ -151,6 +161,7 @@ export class Recorder {
     const session: SessionFile = {
       name: opts.name,
       viewport: this.cfg.viewport,
+      dpr: this.cfg.captureScale,
       fps: this.cfg.fps,
       glossary: opts.glossary ?? [],
       clockStartEpochMs: startEpochMs,
@@ -167,6 +178,7 @@ export class Recorder {
       session,
       counts: { clicks: 0, typing: 0, pages: 0 },
       recent: [],
+      dom: null,
     };
     this.active = a;
 
@@ -192,6 +204,8 @@ export class Recorder {
         if (this.active === a) a.micChain = a.micChain.then(() => appendFile(micPath, chunk));
       });
 
+      // before the frames: the page script must be in place before the first page loads
+      await this.deps.dom?.start({ dir: join(rawDir, 'dom'), clock });
       const { startEpochMs: micStart } = await this.deps.audio.start();
       session.micStartEpochMs = micStart;
       await writeFile(join(rawDir, 'session.json'), JSON.stringify(session, null, 2));
@@ -215,6 +229,7 @@ export class Recorder {
     };
     await this.deps.frames.stop().catch(() => {});
     await this.deps.audio.stop().catch(() => {});
+    if (this.deps.dom) await step(async () => void (a.dom = await this.deps.dom!.stop()));
     await step(() => a.eventLog.close());
     await step(() => a.frameRecorder.close());
     await step(() => a.micChain);
@@ -228,7 +243,7 @@ export class Recorder {
     const problem = await this.closeSources(a);
     this.active = null; // whatever went wrong, the recorder is free again
     if (problem) throw problem;
-    return finishProject(a.root, { endMs, session: a.session, keepRawFrames: this.cfg.keepRawFrames });
+    return finishProject(a.root, { endMs, session: a.session, keepRawFrames: this.cfg.keepRawFrames, dom: a.dom });
   }
 
   /** Stops everything and keeps the partial files; `recoverProject` can rebuild them later. */
@@ -252,11 +267,13 @@ export async function recoverProject(root: string): Promise<Finished> {
     session = {
       name: 'recovered',
       viewport: RECORDER_DEFAULTS.viewport,
+      dpr: 1,
       fps: RECORDER_DEFAULTS.fps,
       glossary: [],
       clockStartEpochMs: 0,
       micStartEpochMs: null,
     };
   }
-  return finishProject(root, { session });
+  await recoverDomSessions(rawDir);
+  return finishProject(root, { session, dom: await readDomSummary(rawDir) });
 }

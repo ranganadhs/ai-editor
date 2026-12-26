@@ -55,6 +55,7 @@ export class DomRecorder implements DomCapture {
   private eventCount = 0;
   private running = false;
   private assets: AssetStore | null = null;
+  private scriptId: string | null = null;
 
   constructor(
     private readonly cdp: Cdp,
@@ -64,6 +65,12 @@ export class DomRecorder implements DomCapture {
   async start(ctx: { dir: string; clock: RecordingClock }): Promise<void> {
     this.dir = ctx.dir;
     this.clock = ctx.clock;
+    // the same recorder serves several recordings: start from nothing
+    this.sessions = new Map();
+    this.order = [];
+    this.buffer = [];
+    this.eventCount = 0;
+    this.scriptId = null;
     await mkdir(this.dir, { recursive: true });
     await writeFile(join(this.dir, 'events.jsonl'), '');
     this.running = true;
@@ -79,10 +86,12 @@ export class DomRecorder implements DomCapture {
     await this.assets.attach();
     this.timer = setInterval(() => void this.flush(), this.opts.flushIntervalMs ?? 1000);
     this.timer.unref?.();
+    await this.cdp.send('Page.enable');
     await this.cdp.send('Runtime.enable');
     await this.cdp.send('Runtime.addBinding', { name: BINDING });
     const preamble = `window.__aiEditorDomOptions=${JSON.stringify({ maskSelectors: this.opts.maskSelectors ?? [] })};`;
-    await this.cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: preamble + this.opts.pageScript });
+    const added = await this.cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: preamble + this.opts.pageScript });
+    this.scriptId = added?.identifier ?? null;
   }
 
   private open(id: string, url: string, startMs: number): OpenSession {
@@ -149,6 +158,9 @@ export class DomRecorder implements DomCapture {
     this.off?.();
     this.off = null;
     if (this.timer) clearInterval(this.timer);
+    // the browser connection outlives a recording: without this the next one would run the script twice
+    if (this.scriptId !== null) await this.cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: this.scriptId }).catch(() => {});
+    await this.cdp.send('Runtime.removeBinding', { name: BINDING }).catch(() => {});
     await this.flush();
     const last = this.order[this.order.length - 1];
     if (last) last.endMs = Math.max(last.startMs, this.clock.toT((this.opts.now ?? Date.now)()));

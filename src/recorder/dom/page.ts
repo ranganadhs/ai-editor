@@ -9,12 +9,14 @@ declare global {
   interface Window {
     __aiEditorDom?: (json: string) => void;
     __aiEditorDomOptions?: { maskSelectors?: string[] };
+    __aiEditorDomStarted?: boolean;
   }
 }
 
 function start(): void {
   const send = window.__aiEditorDom;
-  if (typeof send !== 'function') return;
+  if (typeof send !== 'function' || window.__aiEditorDomStarted) return;
+  window.__aiEditorDomStarted = true;
   const session = Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, '0')).join('');
   const post = (msg: Record<string, unknown>) => {
     try {

@@ -1,9 +1,11 @@
 // Electron entry used by the end-to-end tests: records a scripted scenario in a real window and prints the result.
 import { app, BaseWindow } from 'electron';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { applyRecorderSwitches, BrowserSession, type Notice } from './browserSession';
 import { ElectronAudioSource } from './audio-electron';
+import { DomRecorder } from './dom/domRecorder';
 import { Recorder } from './recorder';
 import { ToneAudio } from './toneAudio';
 
@@ -48,6 +50,7 @@ app
         frames: session,
         events: session,
         nav: session,
+        dom: new DomRecorder(session.cdp, { pageScript: readFileSync(join(__dirname, 'dom-page.js'), 'utf8') }),
         audio: realMic
           ? new ElectronAudioSource({ preloadPath: join(__dirname, 'audio-preload.cjs'), htmlPath: join(__dirname, 'audio.html') })
           : new ToneAudio(),
@@ -129,6 +132,34 @@ app
       await evalJs('window.scrollTo(0,0)');
       await sleep(400);
       await click(130, 311);
+      await sleep(1200);
+    } else if (scenario === 'dom-basic') {
+      await session.loadURL(url('page-dom.html'));
+      await sleep(900);
+      await click(300, 130); // the name field
+      await dbg.sendCommand('Input.insertText', { text: 'Acme Corp' });
+      await sleep(300);
+      await click(540, 132); // the Add customer button
+      await sleep(400);
+      for (let i = 0; i < 3; i++) {
+        await wheel(600, 500, 200);
+        await sleep(160);
+      }
+      await sleep(1500);
+    } else if (scenario === 'dom-blockers') {
+      await session.loadURL(url('page-dom-blockers.html'));
+      await sleep(2800); // the blocker report is sent a second after the page loads
+    } else if (scenario === 'dom-blank') {
+      await sleep(1500);
+    } else if (scenario === 'dom-nav') {
+      await session.loadURL(url('page-a.html'));
+      await sleep(1500);
+      await session.loadURL(url('page-b.html'));
+      await sleep(1500);
+    } else if (scenario === 'dom-spa') {
+      await session.loadURL(url('page-spa.html'));
+      await sleep(900);
+      await click(180, 125); // runs history.pushState: no new document
       await sleep(1200);
     } else if (scenario === 'static') {
       await session.loadURL(url('page-a.html'));

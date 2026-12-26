@@ -1,5 +1,6 @@
 import { ipcMain, type App, type BaseWindow, WebContentsView } from 'electron';
 import { RECORDER_DEFAULTS, type RecorderConfig } from './config';
+import type { Cdp } from './dom/domRecorder';
 import type { RawPageEvent } from './eventLog';
 
 export interface FrameSource {
@@ -38,6 +39,7 @@ export class BrowserSession implements FrameSource, PageEventSource {
   private navCb: ((url: string, epochMs: number) => void) | null = null;
   private noticeCb: ((n: Notice) => void) | null = null;
   private screencasting = false;
+  private readonly cdpListeners = new Set<(method: string, params: any) => void>();
   private readonly offsetCache = new Map<string, { at: number; x: number; y: number }>();
   private readonly onRecEvent: (e: Electron.IpcMainEvent, raw: RawPageEvent) => void;
   private readonly onDbgMessage: (e: unknown, method: string, params: any) => void;
@@ -103,6 +105,7 @@ export class BrowserSession implements FrameSource, PageEventSource {
 
     // registered once for the life of the session (a listener per start() made every later recording write each frame again)
     this.onDbgMessage = (_e, method, params) => {
+      for (const cb of [...this.cdpListeners]) cb(method, params);
       if (method === 'Page.screencastFrame') {
         // acknowledge first, or Chromium stops sending frames
         void this.send('Page.screencastFrameAck', { sessionId: params.sessionId }).catch(() => {});
@@ -161,22 +164,39 @@ export class BrowserSession implements FrameSource, PageEventSource {
     });
   }
 
-  async start(): Promise<void> {
+  /** DevTools only answers once the view has committed a first page (found by the harness; see the Task 9 ledger note). */
+  private async ensureAttached(): Promise<void> {
     const dbg = this.view.webContents.debugger;
-    const config = this.opts.config ?? RECORDER_DEFAULTS;
-    // DevTools only answers once the view has committed a first page (found by the harness; see the Task 9 ledger note)
     if (!this.view.webContents.getURL()) await this.view.webContents.loadURL('about:blank');
     if (!dbg.isAttached()) dbg.attach('1.3');
+  }
+
+  /** The browser's DevTools connection, for recorders that need more than the screencast (the DOM recorder). */
+  readonly cdp: Cdp = {
+    send: async (method, params = {}) => {
+      await this.ensureAttached();
+      return this.send(method, params);
+    },
+    on: (cb) => {
+      this.cdpListeners.add(cb);
+      return () => void this.cdpListeners.delete(cb);
+    },
+  };
+
+  async start(): Promise<void> {
+    const config = this.opts.config ?? RECORDER_DEFAULTS;
+    await this.ensureAttached();
     await this.send('Page.enable');
     const { width, height } = this.viewport;
-    // pin device pixels to CSS pixels (a Retina screen would otherwise send 2x frames); no `scale`: a scaled view
-    // makes the screencast contain the shrunken page, which no longer matches the logged coordinates
-    await this.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    // the view stays at its CSS size (clicks and boxes are logged in CSS pixels) but is captured at captureScale device
+    // pixels per CSS pixel; no `scale`: a scaled view makes the screencast contain the shrunken page
+    const k = config.captureScale;
+    await this.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: k, mobile: false });
     await this.send('Page.startScreencast', {
       format: 'jpeg',
       quality: config.jpegQuality,
-      maxWidth: width,
-      maxHeight: height,
+      maxWidth: width * k,
+      maxHeight: height * k,
       everyNthFrame: config.screencastEveryNthFrame,
     });
     this.screencasting = true;

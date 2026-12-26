@@ -1,11 +1,13 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { execFile } from 'node:child_process';
-import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PKG_ROOT } from '../../src/config';
 import type { AudioSource } from '../../src/recorder/audio';
 import type { FrameSource, PageEventSource } from '../../src/recorder/browserSession';
+import type { DomCapture, DomSummary } from '../../src/recorder/dom/domRecorder';
+import { DomSessionsFileSchema } from '../../src/project/dom';
 import type { RawPageEvent } from '../../src/recorder/eventLog';
 import { Recorder, recoverProject, type NavigationSource } from '../../src/recorder/recorder';
 import { runCommand } from '../../src/lib/exec';
@@ -65,7 +67,24 @@ const click = (epochMs: number): RawPageEvent => ({
   text: 'Go',
 });
 
-async function rig(opts: { micOk?: boolean; micStartOffset?: number } = {}) {
+class FakeDom implements DomCapture {
+  log: string[] = [];
+  failStart = false;
+  summary: DomSummary = { sessions: [], eventCount: 0, replayable: false };
+  /** Called while recording is running, to let a test write files into raw/dom as the real capture would. */
+  onStart: ((ctx: { dir: string }) => Promise<void>) | null = null;
+  async start(ctx: { dir: string }) {
+    this.log.push('dom.start');
+    if (this.failStart) throw new Error('dom failed');
+    await this.onStart?.(ctx);
+  }
+  async stop() {
+    this.log.push('dom.stop');
+    return this.summary;
+  }
+}
+
+async function rig(opts: { micOk?: boolean; micStartOffset?: number; dom?: FakeDom; captureScale?: number } = {}) {
   const baseDir = await mkdtemp(join(tmpdir(), 'dp-rec-'));
   let nowMs = START;
   const frames = new FakeFrames();
@@ -77,9 +96,10 @@ async function rig(opts: { micOk?: boolean; micStartOffset?: number } = {}) {
     events,
     nav: events,
     audio,
+    dom: opts.dom,
     micAccess: async () => (opts.micOk === false ? { ok: false, message: 'Mic is off. Open System Settings → Privacy & Security → Microphone.' } : { ok: true }),
     now: () => nowMs,
-    config: { viewport: { width: 640, height: 360 }, flushIntervalMs: 20 },
+    config: { viewport: { width: 640, height: 360 }, flushIntervalMs: 20, captureScale: opts.captureScale ?? 1 },
   });
   return { baseDir, recorder, frames, events, audio, setNow: (n: number) => (nowMs = n) };
 }
@@ -126,6 +146,27 @@ describe('Recorder (no media)', () => {
     await r.recorder.abort();
   });
 
+  it('starts the DOM capture before the frames and stops it on stop', async () => {
+    const dom = new FakeDom();
+    const r = await rig({ dom });
+    const order: string[] = [];
+    r.frames.start = async () => void order.push('frames.start');
+    dom.onStart = async () => void order.push('dom.start');
+    await r.recorder.start({ name: 'Dom' });
+    expect(order).toEqual(['dom.start', 'frames.start']);
+    await r.recorder.abort();
+    expect(dom.log).toEqual(['dom.start', 'dom.stop']);
+  });
+
+  it('a failing DOM capture start aborts cleanly like any other source', async () => {
+    const dom = new FakeDom();
+    dom.failStart = true;
+    const r = await rig({ dom });
+    await expect(r.recorder.start({ name: 'Dom' })).rejects.toThrow('dom failed');
+    expect(r.recorder.status.running).toBe(false);
+    await expect(r.recorder.start({ name: 'Dom again' })).rejects.toThrow('dom failed');
+  });
+
   it('recoverProject on a folder with no frames names the folder', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'dp-nothing-'));
     await expect(recoverProject(dir)).rejects.toThrow(`nothing to recover in ${dir}: no frames were saved`);
@@ -170,6 +211,74 @@ describe.skipIf(!process.env.RUN_INTEGRATION)('Recorder (integration, real ffmpe
     expect(mic).toMatchObject({ audioSampleRate: 16000, audioChannels: 1 });
     expect(Math.abs(mic.durationMs - 2800)).toBeLessThanOrEqual(200); // 2.5 s of audio padded by the 300 ms start offset
   }, 90_000);
+
+  it('domRecording is true when events were captured, and dpr is the capture scale', async () => {
+    const dom = new FakeDom();
+    dom.summary = { sessions: [{ id: 'a', url: 'http://x/', startMs: 0, endMs: 1000, replayable: true, reasons: [] }], eventCount: 3, replayable: true };
+    const r = await rig({ dom, captureScale: 2 });
+    await r.recorder.start({ name: 'Dom meta' });
+    r.frames.emit(START + 100, jpegs[0]);
+    r.audio.emit(webm);
+    r.setNow(START + 1500);
+    const { meta, root } = await r.recorder.stop();
+    expect(meta).toMatchObject({ domRecording: true, viewport: { width: 640, height: 360, dpr: 2 } });
+    expect(await probe(join(root, 'raw', 'video.mp4'))).toMatchObject({ width: 1280, height: 720 });
+  }, 60_000);
+
+  it('domRecording is false when the DOM capture produced no events', async () => {
+    const r = await rig({ dom: new FakeDom() });
+    await r.recorder.start({ name: 'Dom none' });
+    r.frames.emit(START + 100, jpegs[0]);
+    r.audio.emit(webm);
+    r.setNow(START + 1500);
+    expect((await r.recorder.stop()).meta.domRecording).toBe(false);
+  }, 60_000);
+
+  it('a recording without a DOM capture has no domRecording field', async () => {
+    const r = await rig();
+    await r.recorder.start({ name: 'No dom' });
+    r.frames.emit(START + 100, jpegs[0]);
+    r.audio.emit(webm);
+    r.setNow(START + 1500);
+    expect((await r.recorder.stop()).meta.domRecording).toBeUndefined();
+  }, 60_000);
+
+  it('recoverProject on an old session.json without dpr uses 1', async () => {
+    const r = await rig();
+    const { root } = await r.recorder.start({ name: 'Old session' });
+    r.frames.emit(START + 50, jpegs[0]);
+    r.audio.emit(webm);
+    await sleep(120);
+    await r.recorder.abort();
+    const sessionPath = join(root, 'raw', 'session.json');
+    const old = JSON.parse(await readFile(sessionPath, 'utf8'));
+    delete old.dpr;
+    await writeFile(sessionPath, JSON.stringify(old));
+    const { meta } = await recoverProject(root);
+    expect(meta.viewport.dpr).toBe(1);
+  }, 60_000);
+
+  it('recoverProject rebuilds sessions.json from events.jsonl lines, as non-replayable', async () => {
+    const dom = new FakeDom();
+    dom.onStart = async ({ dir }) => {
+      await mkdir(dir, { recursive: true });
+      const line = (s: string, t: number) => JSON.stringify({ s, t, e: { type: 3, timestamp: START + t } });
+      await writeFile(join(dir, 'events.jsonl'), [line('a', 100), line('a', 900), line('b', 1200), ''].join('\n'));
+    };
+    const r = await rig({ dom, captureScale: 2 });
+    const { root } = await r.recorder.start({ name: 'Crashy dom' });
+    r.frames.emit(START + 50, jpegs[0]);
+    r.audio.emit(webm);
+    await sleep(120);
+    await r.recorder.abort();
+    const { meta } = await recoverProject(root);
+    expect(meta).toMatchObject({ domRecording: true, viewport: { dpr: 2 } });
+    const file = DomSessionsFileSchema.parse(JSON.parse(await readFile(join(root, 'raw', 'dom', 'sessions.json'), 'utf8')));
+    expect(file.sessions).toEqual([
+      { id: 'a', url: '', startMs: 100, endMs: 900, replayable: false, reasons: ['recovered'] },
+      { id: 'b', url: '', startMs: 1200, endMs: 1200, replayable: false, reasons: ['recovered'] },
+    ]);
+  }, 60_000);
 
   it('abort then recoverProject rebuilds a valid project from the partial files', async () => {
     const r = await rig({ micStartOffset: 100 });
