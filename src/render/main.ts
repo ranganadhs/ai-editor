@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain } from 'electron';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { readFileSync, renameSync, rmSync } from 'node:fs';
+import { appendFileSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { RenderJob } from '../core/compositor';
 import { DomFrameService, type DomFrameRequest, type ReplayBackend } from './domFrames';
@@ -33,7 +33,12 @@ const totalFrameCount = Math.ceil((job.totalOutMs * job.fps) / 1000);
 let exited: Promise<number>;
 
 /** Replays the recorded pages for zoomed shots; null when the project has no DOM recording. */
-const note = (line: string) => process.stderr.write(`DOM ${line}\n`);
+// AI_EDITOR_DOM_LOG: a test hook that also appends these lines to a file (an app run's stderr is not visible to the test)
+const emit = (line: string) => {
+  process.stderr.write(`${line}\n`);
+  if (process.env.AI_EDITOR_DOM_LOG) appendFileSync(process.env.AI_EDITOR_DOM_LOG, `${line}\n`);
+};
+const note = (line: string) => emit(`DOM ${line}`);
 class FailingBackend implements ReplayBackend {
   async capture(): Promise<Buffer> {
     throw new Error('replay disabled for this run');
@@ -118,7 +123,7 @@ app.whenReady().then(() => {
   ipcMain.handle('dom:preflight', async (_e, plan: [string, number[]][], probe: { view: DomFrameRequest['view']; outW: number; outH: number }) => {
     if (!domService) return [];
     const usable = await domService.preflight(new Map(plan), probe);
-    for (const [id] of plan) process.stderr.write(`SOURCE ${id} ${usable.has(id) ? 'dom' : 'pixel'}\n`);
+    for (const [id] of plan) emit(`SOURCE ${id} ${usable.has(id) ? 'dom' : 'pixel'}`);
     return [...usable];
   });
   ipcMain.handle('dom:frame', async (_e, req: DomFrameRequest) => (domService ? await domService.frame(req) : null));
