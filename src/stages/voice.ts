@@ -3,7 +3,6 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
-import { fileURLToPath } from 'node:url';
 import { DEFAULTS, FETCH_MODELS, PKG_ROOT, type Config } from '../config';
 import { projectPaths } from '../project/paths';
 import { readJson, writeJson } from '../project/store';
@@ -72,7 +71,7 @@ export async function runVoice(
   }
   await mkdir(p.voiceDir, { recursive: true });
 
-  const synth = fileURLToPath(new URL('../../tools/tts/synth.py', import.meta.url));
+  const synth = join(PKG_ROOT, 'tools', 'tts', 'synth.py');
   const child = spawn(python, [synth, '--model', model, '--voices', voices, '--voice', resolveVoice(meta, cfg)], {
     stdio: ['pipe', 'pipe', 'pipe'],
   });

@@ -16,6 +16,8 @@ import {
 } from '../project/types';
 
 function electronBinary(): string {
+  // inside the app, `require('electron')` is the API, not a path: the running binary is the one to start
+  if (process.versions.electron) return process.execPath;
   try {
     return createRequire(import.meta.url)('electron') as unknown as string;
   } catch {

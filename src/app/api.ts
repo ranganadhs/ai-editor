@@ -42,6 +42,8 @@ export interface RecorderStatus {
   viewport: { width: number; height: number };
   /** The last few captured moments, newest first. */
   recent: { t: number; text: string }[];
+  /** The latest thing the browser wants the user to know (blocked popup, Google sign-in hint), if any. */
+  notice: string | null;
 }
 
 export interface VoiceInfo {

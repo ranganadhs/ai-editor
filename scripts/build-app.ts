@@ -15,7 +15,12 @@ export async function buildApp(root: string, outDir?: string): Promise<string> {
   await mkdir(out, { recursive: true });
   const src = join(root, 'src', 'app');
   const node = { bundle: true, platform: 'node' as const, format: 'cjs' as const, external: ['electron'], logLevel: 'warning' as const };
-  await build({ ...node, entryPoints: [join(src, 'main.ts')], outfile: join(out, 'main.cjs') });
+  // the engine reads import.meta.url to find the package root; in a CommonJS bundle point it at <root>/src/<file>
+  const metaUrl = {
+    define: { 'import.meta.url': '__aiEditorMetaUrl' },
+    banner: { js: "const __aiEditorMetaUrl = require('node:url').pathToFileURL(require('node:path').join(__dirname, '..', '..', 'src', 'index.js')).href;" },
+  };
+  await build({ ...node, ...metaUrl, entryPoints: [join(src, 'main.ts')], outfile: join(out, 'main.cjs') });
   await build({ ...node, entryPoints: [join(src, 'preload.ts')], outfile: join(out, 'preload.cjs') });
   await build({
     entryPoints: [join(src, 'renderer', 'main.tsx')],
