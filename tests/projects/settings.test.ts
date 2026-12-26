@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULTS } from '../../src/config';
 import { planZoom, ZOOM_PRESETS } from '../../src/core/zoomplan';
-import { setProjectSettings } from '../../src/projects/settings';
+import { parseRenderFlags, setProjectSettings } from '../../src/projects/settings';
 import { projectPaths } from '../../src/project/paths';
 import { readJson, writeJson } from '../../src/project/store';
 import { ProjectMetaSchema, STAGE_NAMES, type ProjectMeta, type RecEvent } from '../../src/project/types';
@@ -160,5 +160,19 @@ describe('setProjectSettings', () => {
     await writeJson(p.meta, baseMeta());
     await expect(setProjectSettings(root, { zoomStrength: 'extreme' } as never)).rejects.toThrow();
     expect((await readJson(p.meta, ProjectMetaSchema)).settings?.zoomStrength).toBeUndefined();
+  });
+});
+
+describe('parseRenderFlags', () => {
+  it('no flags means no change', () => {
+    expect(parseRenderFlags({})).toEqual({ ok: true, patch: {} });
+  });
+  it('accepts the documented values', () => {
+    expect(parseRenderFlags({ source: 'pixel', quality: 'high' })).toEqual({ ok: true, patch: { source: 'pixel', quality: 'high' } });
+    expect(parseRenderFlags({ source: 'auto', quality: 'standard' })).toEqual({ ok: true, patch: { source: 'auto', quality: 'standard' } });
+  });
+  it('names the flag and the allowed values when a value is wrong', () => {
+    expect(parseRenderFlags({ quality: 'ultra' })).toEqual({ ok: false, message: "--quality must be standard or high (got 'ultra')" });
+    expect(parseRenderFlags({ source: 'dom' })).toEqual({ ok: false, message: "--source must be auto or pixel (got 'dom')" });
   });
 });

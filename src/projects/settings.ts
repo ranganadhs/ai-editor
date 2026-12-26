@@ -27,3 +27,17 @@ export async function setProjectSettings(root: string, patch: ProjectSettings, o
   else if (renderChanged) await invalidateFrom(root, 'render', opts);
   return readJson(p.meta, ProjectMetaSchema);
 }
+
+/** Checks the `--source` / `--quality` command-line values; a wrong value names the flag and what is allowed. */
+export function parseRenderFlags(v: { source?: string; quality?: string }): { ok: true; patch: ProjectSettings } | { ok: false; message: string } {
+  const patch: ProjectSettings = {};
+  if (v.source !== undefined) {
+    if (v.source !== 'auto' && v.source !== 'pixel') return { ok: false, message: `--source must be auto or pixel (got '${v.source}')` };
+    patch.source = v.source;
+  }
+  if (v.quality !== undefined) {
+    if (v.quality !== 'standard' && v.quality !== 'high') return { ok: false, message: `--quality must be standard or high (got '${v.quality}')` };
+    patch.quality = v.quality;
+  }
+  return { ok: true, patch };
+}

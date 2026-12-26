@@ -29,7 +29,7 @@ if (realMic) {
   app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
 }
 app.dock?.hide();
-const watchdogMs = scenario.startsWith('demo-') ? 240_000 : 90_000;
+const watchdogMs = scenario.startsWith('demo-') || scenario.startsWith('shadcn-') ? 240_000 : 90_000;
 setTimeout(() => {
   console.error(`harness watchdog: scenario took longer than ${watchdogMs / 1000} s`);
   app.exit(2);
@@ -240,6 +240,31 @@ app
         page.origins = { app: demo.appOrigin, widget: demo.widgetOrigin };
         await demo.close();
       }
+    } else if (scenario === 'shadcn-flow') {
+      // a real, public, heavy site: its authentication and dashboard examples (needs the network)
+      const marks: { name: string; epochMs: number }[] = [];
+      const mark = (name: string) => marks.push({ name, epochMs: Date.now() });
+      await session.loadURL('https://ui.shadcn.com/examples/authentication');
+      await sleep(4000);
+      mark('auth-shown');
+      const email = await evalJs<boolean>(`!!document.querySelector('input[type=email], input[name=email], input#email')`);
+      if (email) {
+        const r = await rectOf('input[type=email], input[name=email], input#email');
+        await click(r.x + r.width / 2, r.y + r.height / 2);
+        await dbg.sendCommand('Input.insertText', { text: 'm@example.com' });
+        await sleep(500);
+      }
+      mark('auth-typed');
+      await session.loadURL('https://ui.shadcn.com/examples/dashboard');
+      await sleep(5000);
+      mark('dashboard-shown');
+      for (let i = 0; i < 3; i++) {
+        await wheel(700, 400, 250);
+        await sleep(250);
+      }
+      await sleep(800);
+      mark('dashboard-scrolled');
+      page.marks = marks;
     } else if (scenario === 'dom-blank') {
       await sleep(1500);
     } else if (scenario === 'dom-nav') {

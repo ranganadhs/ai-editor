@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PKG_ROOT } from '../src/config';
@@ -80,4 +80,31 @@ describe('cli review commands', () => {
     const empty = await mkdtemp(join(tmpdir(), 'dp-cli-empty-'));
     expect((await cli(['projects', empty])).out).toMatch(/no projects/i);
   }, 60_000);
+});
+
+describe('cli process render flags', () => {
+  const metaOf = async (root: string) => JSON.parse(await readFile(projectPaths(root).meta, 'utf8')) as ProjectMeta;
+
+  it('an invalid --quality exits with an error and changes nothing', async () => {
+    const { root } = await project();
+    const before = await readFile(projectPaths(root).meta, 'utf8');
+    const r = await cli(['process', root, '--quality', 'ultra']);
+    expect(r.code).toBe(2);
+    expect(r.out).toContain("--quality must be standard or high (got 'ultra')");
+    expect(await readFile(projectPaths(root).meta, 'utf8')).toBe(before);
+  });
+
+  it('an invalid --source exits with an error and changes nothing', async () => {
+    const { root } = await project();
+    const before = await readFile(projectPaths(root).meta, 'utf8');
+    const r = await cli(['process', root, '--source', 'dom']);
+    expect(r.code).toBe(2);
+    expect(await readFile(projectPaths(root).meta, 'utf8')).toBe(before);
+  });
+
+  it('valid flags are saved to the project before the pipeline starts', async () => {
+    const { root } = await project();
+    await cli(['process', root, '--quality', 'high', '--source', 'pixel']); // the pipeline itself may fail on this stub project
+    expect((await metaOf(root)).settings).toEqual({ quality: 'high', source: 'pixel' });
+  });
 });
