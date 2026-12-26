@@ -45,6 +45,12 @@ describe('getPreview', () => {
     expect(pv).toMatchObject({ durationMs: 8000, zoomStrength: 'punchy', fps: 30, resolution: { width: 1920, height: 1080 }, sizeBytes: null });
   });
 
+  it('the resolution follows the quality setting', async () => {
+    const root = await project();
+    await writeJson(projectPaths(root).meta, { ...meta, settings: { ...meta.settings, quality: 'high' } });
+    expect((await getPreview(root)).resolution).toEqual({ width: 3840, height: 2160 });
+  });
+
   it('says which step is missing when the clip has not been planned', async () => {
     await expect(getPreview(await project(false))).rejects.toThrow('Make the clip first.');
   });

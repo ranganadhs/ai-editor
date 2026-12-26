@@ -1,3 +1,4 @@
+import type { DomSession } from '../project/dom';
 import type { RecEvent, TimeMap, ZoomPlan } from '../project/types';
 import { outToSrc } from './timemap';
 import { zoomAt } from './zoomplan';
@@ -12,6 +13,18 @@ export interface RenderJob {
   /** Events already remapped into output time. */
   events: RecEvent[];
   framesDir: string;
+  /** Output pixels per CSS pixel: 1 for standard quality, 2 for high. */
+  outScale: number;
+  /** Pixels per CSS pixel in the recorded frames (the recording's dpr). */
+  srcScale: number;
+  source: 'auto' | 'pixel';
+  /** The recorded pages, or null when the project has no DOM recording. */
+  dom: { dir: string; sessions: DomSession[] } | null;
+}
+
+/** The size of the rendered video in pixels. */
+export function outputSize(job: RenderJob): { width: number; height: number } {
+  return { width: job.viewport.width * job.outScale, height: job.viewport.height * job.outScale };
 }
 
 export interface FrameState {

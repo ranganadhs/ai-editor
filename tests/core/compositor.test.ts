@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { frameState, frameUrl, totalFrames, type RenderJob } from '../../src/core/compositor';
+import { frameState, frameUrl, outputSize, totalFrames, type RenderJob } from '../../src/core/compositor';
 import { planZoom, zoomAt } from '../../src/core/zoomplan';
 import type { RecEvent, TimeMap, ZoomPlan } from '../../src/project/types';
 
@@ -17,6 +17,10 @@ const job = (over: Partial<RenderJob> = {}): RenderJob => ({
   zoomPlan: { keyframes: [], crossfades: [] },
   events: [],
   framesDir: '/tmp/frames',
+  outScale: 1,
+  srcScale: 2,
+  source: 'auto',
+  dom: null,
   ...over,
 });
 const move = (t: number, x: number, y: number): RecEvent => ({ t, type: 'move', x, y });
@@ -87,5 +91,12 @@ describe('frameUrl', () => {
   });
   it('leaves ordinary paths readable', () => {
     expect(frameUrl('/Users/me/proj/work/frames', 9)).toBe('file:///Users/me/proj/work/frames/000010.jpg');
+  });
+});
+
+describe('outputSize', () => {
+  it('equals the viewport at outScale 1 and doubles at outScale 2', () => {
+    expect(outputSize(job({ outScale: 1 }))).toEqual({ width: 1280, height: 720 });
+    expect(outputSize(job({ outScale: 2 }))).toEqual({ width: 2560, height: 1440 });
   });
 });

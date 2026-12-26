@@ -1,4 +1,4 @@
-import { frameState, frameUrl, totalFrames, type FrameState, type RenderJob } from '../core/compositor';
+import { frameState, frameUrl, outputSize, totalFrames, type FrameState, type RenderJob } from '../core/compositor';
 
 declare global {
   interface Window {
@@ -48,6 +48,8 @@ function drawCursor(ctx: CanvasRenderingContext2D, x: number, y: number) {
 
 async function draw(ctx: CanvasRenderingContext2D, job: RenderJob, s: FrameState) {
   const { width: W, height: H } = job.viewport;
+  ctx.save();
+  ctx.scale(job.outScale, job.outScale); // all drawing below is in CSS pixels
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, W, H);
   ctx.save();
@@ -69,13 +71,15 @@ async function draw(ctx: CanvasRenderingContext2D, job: RenderJob, s: FrameState
   }
   if (s.cursor) drawCursor(ctx, s.cursor.x, s.cursor.y);
   ctx.restore();
+  ctx.restore();
 }
 
 async function main() {
   const job = await window.renderApi.getJob();
   const canvas = document.getElementById('c') as HTMLCanvasElement;
-  canvas.width = job.viewport.width;
-  canvas.height = job.viewport.height;
+  const size = outputSize(job);
+  canvas.width = size.width;
+  canvas.height = size.height;
   const ctx = canvas.getContext('2d')!;
   const n = totalFrames(job);
   for (let i = 0; i < n; i++) {
