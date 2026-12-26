@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runCommand } from '../src/lib/exec';
 import { buildRecorder } from './build-recorder';
+import { buildRender } from './build-render';
 
 /**
  * Bundles the desktop app: Electron main + preload, the React renderer, the Tailwind stylesheet and the html page.
@@ -12,7 +13,10 @@ import { buildRecorder } from './build-recorder';
  */
 export async function buildApp(root: string, outDir?: string, opts: { bakedRoot?: string } = {}): Promise<string> {
   const out = outDir ?? resolve(root, 'dist', 'app');
-  if (!outDir) await buildRecorder(root);
+  if (!outDir) {
+    await buildRecorder(root);
+    await buildRender(root); // the app renders with this prebuilt bundle (esbuild cannot run inside it)
+  }
   await mkdir(out, { recursive: true });
   const src = join(root, 'src', 'app');
   const node = { bundle: true, platform: 'node' as const, format: 'cjs' as const, external: ['electron'], logLevel: 'warning' as const };
@@ -26,7 +30,7 @@ export async function buildApp(root: string, outDir?: string, opts: { bakedRoot?
         : "const __aiEditorMetaUrl = require('node:url').pathToFileURL(require('node:path').join(__dirname, '..', '..', 'src', 'index.js')).href;",
     },
   };
-  await build({ ...node, ...metaUrl, entryPoints: [join(src, 'main.ts')], outfile: join(out, 'main.cjs') });
+  await build({ ...node, ...metaUrl, external: ['electron', 'esbuild'], entryPoints: [join(src, 'main.ts')], outfile: join(out, 'main.cjs') });
   await build({ ...node, entryPoints: [join(src, 'preload.ts')], outfile: join(out, 'preload.cjs') });
   await build({
     entryPoints: [join(src, 'renderer', 'main.tsx')],

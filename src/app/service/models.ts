@@ -197,9 +197,9 @@ export class ModelManager {
     }
   }
 
-  private async freeOnDisk(): Promise<number> {
-    await mkdir(this.deps.modelsDir, { recursive: true });
-    const s = await statfs(this.deps.modelsDir);
+  private async freeOnDisk(dir: string = this.deps.modelsDir): Promise<number> {
+    await mkdir(dir, { recursive: true });
+    const s = await statfs(dir);
     return s.bavail * s.bsize;
   }
 
@@ -219,6 +219,7 @@ export class ModelManager {
       } catch (e) {
         throw isAbort(e) ? new Error('paused') : e;
       }
+      if (res.status === 416) await rm(part, { force: true }); // the partial file no longer fits the server's copy: retry clean
       if (!res.ok) throw new Error(`The download failed (HTTP ${res.status}) from ${new URL(f.url).host}.`);
       if (res.status === 200) start = 0; // the server ignored the Range request: start the file again
       const handle = await open(part, start > 0 ? 'a' : 'w');
@@ -248,6 +249,13 @@ export class ModelManager {
 
   protected async pullOllama(e: CatalogEntry, onProgress: (done: number, total: number) => void, signal?: AbortSignal): Promise<void> {
     const model = e.ollama!;
+    // the pull stores into Ollama's own folder, not ours: check the disk that holds it
+    const need = (e.approxBytes ?? 0) + SAFETY_MARGIN;
+    const free = await (this.deps.freeBytes ?? (() => this.freeOnDisk(join(homedir(), '.ollama'))))();
+    if (free < need) {
+      const gb = (n: number) => (n / 1024 ** 3).toFixed(1);
+      throw new Error(`Not enough disk space: need ${gb(need)} GB free, have ${gb(free)} GB.`);
+    }
     const host = this.deps.ollamaHost ?? DEFAULTS.ollamaHost;
     const withServer = this.deps.withServer ?? ((run, sig) => withOllama(run, { signal: sig, requireModel: false }));
     await withServer(async () => {
@@ -295,7 +303,9 @@ export class ModelManager {
     if (this.deps.isBusy?.()) throw new Error('That model is in use by a running job.');
     const e = this.entry(id);
     if (e.ollama) {
-      const r = await (this.deps.run ?? runCommand)('ollama', ['rm', e.ollama]);
+      // `ollama rm` talks to the server, which the app only runs around jobs: start one for this
+      const withServer = this.deps.withServer ?? ((run) => withOllama(run, { requireModel: false }));
+      const r = await withServer(() => (this.deps.run ?? runCommand)('ollama', ['rm', e.ollama!]));
       if (r.code !== 0) throw new Error(`Could not remove the model: ${r.stderr.trim() || `ollama exited with ${r.code}`}`);
       return;
     }

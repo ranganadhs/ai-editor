@@ -229,7 +229,7 @@ export function createService(deps: ServiceDeps): AppService {
       },
     },
     get busy() {
-      return runner.current() !== null;
+      return runner.current() !== null || downloading !== null;
     },
     models: {
       status: () => manager.status(),
@@ -252,7 +252,8 @@ export function createService(deps: ServiceDeps): AppService {
           )
           .then(
             () => emit({ type: 'model-done', id }),
-            (e: Error) => emit(e.message === 'paused' ? { type: 'model-paused', id } : { type: 'model-error', id, message: e.message }),
+            // a pause is whatever ended because we aborted it, whatever the error says (a starting server says "cancelled")
+            (e: Error) => emit(abort.signal.aborted || e.message === 'paused' ? { type: 'model-paused', id } : { type: 'model-error', id, message: e.message }),
           )
           .finally(() => void (downloading = null));
         downloading = { id, abort, done };

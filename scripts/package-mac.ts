@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { buildApp } from './build-app';
 import { buildRecorder } from './build-recorder';
+import { buildRender } from './build-render';
 import { makeIcon } from './make-icon';
 
 export const MIC_TEXT = 'AI Editor records your voice while you narrate a demo.';
@@ -16,6 +17,7 @@ export async function packageMac(root: string): Promise<string> {
   await rm(stage, { recursive: true, force: true });
   await mkdir(join(stage, 'dist'), { recursive: true });
   await buildRecorder(root);
+  await buildRender(root); // the packaged app renders with this bundle in the checkout
   await buildApp(root, join(stage, 'dist', 'app'), { bakedRoot: root });
   await cp(join(root, 'dist', 'recorder'), join(stage, 'dist', 'recorder'), { recursive: true });
   const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')) as { version: string };

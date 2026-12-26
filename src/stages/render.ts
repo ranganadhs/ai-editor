@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { buildRender } from '../../scripts/build-render';
@@ -15,6 +15,25 @@ import {
   VoiceManifestSchema,
   ZoomPlanSchema,
 } from '../project/types';
+
+export interface RenderBundleDeps {
+  isElectron: boolean;
+  pkgRoot: string;
+  exists: (path: string) => boolean;
+  build: (root: string) => Promise<string>;
+}
+
+/**
+ * Where the render window's code is. Run from the command line, it is rebuilt each time (edits are never ignored).
+ * Inside the app, esbuild cannot run from the bundled main process, so the bundle built by `npm run build:render`
+ * (and by `npm run app` / `npm run package`) is used.
+ */
+export async function renderBundleDir(d: RenderBundleDeps): Promise<string> {
+  if (!d.isElectron) return d.build(d.pkgRoot);
+  const dir = join(d.pkgRoot, 'dist', 'render');
+  if (!d.exists(join(dir, 'main.cjs'))) throw new Error('The render bundle is missing; run: npm run build:render');
+  return dir;
+}
 
 export interface ElectronBinaryDeps {
   isElectron: boolean;
@@ -93,7 +112,7 @@ export async function runRender(
   };
   await writeJson(p.renderJob, job);
 
-  const bundleDir = await buildRender(PKG_ROOT); // fast, and means edits to src/render are never ignored
+  const bundleDir = await renderBundleDir({ isElectron: !!process.versions.electron, pkgRoot: PKG_ROOT, exists: existsSync, build: buildRender });
 
   const { mkdir } = await import('node:fs/promises');
   await mkdir(p.outDir, { recursive: true });

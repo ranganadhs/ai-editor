@@ -8,6 +8,9 @@ import { formatBytes } from '../format';
 import { useAsync } from '../hooks/useAsync';
 import type { Route } from '../router';
 
+const dropQueued = (l: Partial<Record<ModelId, LiveState>>) =>
+  Object.fromEntries(Object.entries(l).filter(([, v]) => v?.kind !== 'queued')) as Partial<Record<ModelId, LiveState>>;
+
 export function Models({ mode, onNavigate }: { mode: 'firstrun' | 'manage'; onNavigate: (r: Route) => void }) {
   const api = useApi();
   const loaded = useAsync(async () => ({ models: await api.models.status(), tools: await api.system.check() }), [api]);
@@ -26,7 +29,7 @@ export function Models({ mode, onNavigate }: { mode: 'firstrun' | 'manage'; onNa
       setLive((l) => ({ ...l, [id]: { kind: 'downloading', done: 0, total: size } }));
       api.models.download(id).catch((e: Error) => {
         queue.current = [];
-        setLive((l) => ({ ...l, [id]: { kind: 'error', message: e.message } }));
+        setLive((l) => ({ ...dropQueued(l), [id]: { kind: 'error', message: e.message } }));
       });
     },
     [api],
@@ -49,10 +52,10 @@ export function Models({ mode, onNavigate }: { mode: 'firstrun' | 'manage'; onNa
         if (next) start(next);
       } else if (e.type === 'model-paused') {
         queue.current = [];
-        setLive((l) => ({ ...l, [e.id]: { ...(l[e.id] && 'done' in l[e.id]! ? (l[e.id] as { done: number; total: number }) : { done: 0, total: 0 }), kind: 'paused' } }));
+        setLive((l) => ({ ...dropQueued(l), [e.id]: { ...(l[e.id] && 'done' in l[e.id]! ? (l[e.id] as { done: number; total: number }) : { done: 0, total: 0 }), kind: 'paused' } }));
       } else {
         queue.current = [];
-        setLive((l) => ({ ...l, [e.id]: { kind: 'error', message: e.message } }));
+        setLive((l) => ({ ...dropQueued(l), [e.id]: { kind: 'error', message: e.message } }));
       }
     });
   }, [api, start]);

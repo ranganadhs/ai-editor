@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { MIC_TEXT, packageMac } from '../../scripts/package-mac';
 import { PKG_ROOT } from '../../src/config';
 import { runCommand } from '../../src/lib/exec';
+import { probe } from '../../src/lib/ffmpeg';
+import { renderReadyProject, runPipelineInApp } from './helpers/renderProject';
 
 describe.skipIf(!process.env.RUN_INTEGRATION || process.platform !== 'darwin')('the Mac app bundle', () => {
   it('has the right Info.plist and starts when launched like a double-click', async () => {
@@ -39,5 +41,12 @@ describe.skipIf(!process.env.RUN_INTEGRATION || process.platform !== 'darwin')('
     expect(result.uiTitle).toBe('AI Editor');
     // a missing tool or model sends a fresh app to the setup screen; either way the window rendered our UI
     expect(['Projects', 'Set up your local models']).toContain(result.heading);
+
+    // and it can make a clip: the render step needs the checkout's electron and prebuilt render bundle, found from inside the .app
+    const { root, p } = await renderReadyProject();
+    const made = await runPipelineInApp(join(app, 'Contents', 'MacOS', 'AI Editor'), [], root, { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: process.env.HOME ?? '' });
+    expect(made.error).toBeUndefined();
+    expect(made.ran).toEqual(['retime', 'zoom', 'render']);
+    expect(await probe(p.final)).toMatchObject({ videoCodec: 'h264', hasAudio: true });
   }, 300_000);
 });

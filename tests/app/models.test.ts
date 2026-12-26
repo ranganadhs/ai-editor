@@ -122,6 +122,18 @@ describe('ModelManager.download', () => {
     expect(s.calls).toEqual([]);
   });
 
+  it('HTTP 416 (the partial file no longer fits the server copy) removes the partial file so a retry starts clean', async () => {
+    const r = await rig();
+    const dir = join(r.modelsDir, 'whisper');
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, 'm.bin.part'), A.subarray(0, 500));
+    const stale = (async () => new Response('', { status: 416 })) as unknown as typeof fetch;
+    await expect(r.mk(stale).download('whisper', noop)).rejects.toThrow(/416/);
+    expect(await exists(join(dir, 'm.bin.part'))).toBe(false);
+    await r.mk(server(A).fetchFn).download('whisper', noop);
+    expect(await readFile(join(dir, 'm.bin'))).toEqual(A);
+  });
+
   it('pausing (abort) keeps the partial file and rejects with "paused"', async () => {
     const r = await rig();
     const ac = new AbortController();
@@ -201,6 +213,30 @@ describe('Ollama-managed model (qwen)', () => {
     await r.m.remove('whisper');
     expect(await exists(join(r.modelsDir, 'whisper', 'm.bin'))).toBe(false);
     expect(await exists(join(r.modelsDir, 'whisper', 'm.bin.part'))).toBe(false);
+  });
+
+  it('removing the Ollama model happens with a server available (the app starts one if needed)', async () => {
+    const order: string[] = [];
+    const modelsDir = await mkdtemp(join(tmpdir(), 'dp-models-q2-'));
+    const m = new ModelManager({
+      modelsDir, catalog: full, fetchFn: server(A).fetchFn, freeBytes: async () => 10 ** 12, ollamaHas: async () => true,
+      withServer: async (run) => (order.push('server up'), run()),
+      run: (async () => (order.push('ollama rm'), { code: 0, stdout: '', stderr: '' })) as never,
+    });
+    await m.remove('qwen');
+    expect(order).toEqual(['server up', 'ollama rm']);
+  });
+
+  it('checks free disk space before pulling the big model (Review Focus 5)', async () => {
+    const modelsDir = await mkdtemp(join(tmpdir(), 'dp-models-q3-'));
+    const calls: string[] = [];
+    const m = new ModelManager({
+      modelsDir, catalog: full, freeBytes: async () => 100, ollamaHas: async () => false,
+      fetchFn: (async (u: string) => (calls.push(u), new Response(''))) as unknown as typeof fetch,
+      withServer: async (run) => run(),
+    });
+    await expect(m.download('qwen', noop)).rejects.toThrow(/Not enough disk space/);
+    expect(calls).toEqual([]);
   });
 
   it('a failing `ollama rm` is reported', async () => {

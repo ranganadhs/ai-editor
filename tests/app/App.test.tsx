@@ -8,13 +8,13 @@ import { fakeApi } from './fakeApi';
 afterEach(cleanup);
 
 describe('App', () => {
-  it('renders the shell with a Projects heading', () => {
+  it('renders the shell with a Projects heading once the first check has settled', async () => {
     render(
       <ApiProvider api={fakeApi({ jobs: { current: async () => null }, projects: { list: async () => [] } })}>
         <App />
       </ApiProvider>,
     );
-    expect(screen.getByRole('heading', { name: 'Projects' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Projects' })).toBeTruthy();
   });
 });
 
@@ -32,6 +32,22 @@ describe('App startup', () => {
   it('opens the first-run screen when a tool is missing', async () => {
     render(<ApiProvider api={make([ready('whisper', 'ready'), ready('kokoro', 'ready'), ready('qwen', 'ready')], [{ id: 'ollama', name: 'Ollama', ok: false, fix: 'brew install ollama' }])}><App /></ApiProvider>);
     expect(await screen.findByRole('heading', { name: 'Set up your local models' })).toBeTruthy();
+  });
+
+  it('shows no screen at all until the first check has finished (no flash of Projects before setup)', async () => {
+    let resolveStatus!: (m: ReturnType<typeof ready>[]) => void;
+    const api = fakeApi({
+      jobs: { current: async () => null },
+      projects: { list: async () => [] },
+      models: { status: () => new Promise((r) => (resolveStatus = r as never)), onProgress: () => () => {} },
+      system: { check: async () => toolsOk },
+    } as never);
+    render(<ApiProvider api={api}><App /></ApiProvider>);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.queryByRole('heading', { name: 'Projects' })).toBeNull();
+    resolveStatus([ready('whisper', 'missing'), ready('kokoro', 'ready'), ready('qwen', 'ready')]);
+    expect(await screen.findByRole('heading', { name: 'Set up your local models' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Projects' })).toBeNull();
   });
 
   it('goes straight to Projects when everything is in place', async () => {

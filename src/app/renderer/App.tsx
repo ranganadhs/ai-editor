@@ -14,23 +14,25 @@ import type { Route } from './router';
 export function App() {
   const api = useApi();
   const [route, setRoute] = useState<Route>({ name: 'home' });
+  const [checked, setChecked] = useState(false); // show nothing until the first check settles: no flash of Projects before setup
   // first launch: if a model or a tool is missing, open the setup screen instead of a Home that cannot work yet
   useEffect(() => {
     void Promise.all([api.models.status(), api.system.check()]).then(
       ([models, tools]) => {
         if (models.some((m) => m.state !== 'ready') || tools.some((t) => !t.ok)) setRoute((r) => (r.name === 'home' ? { name: 'models', firstRun: true } : r));
+        setChecked(true);
       },
-      () => {}, // if the check itself fails, Home still opens
+      () => setChecked(true), // if the check itself fails, Home still opens
     );
   }, [api]);
   return (
     <ErrorBoundary>
       <div className="flex h-full bg-bg text-ink">
-        {(route.name === 'home' || (route.name === 'models' && !route.firstRun)) && (
+        {checked && (route.name === 'home' || (route.name === 'models' && !route.firstRun)) && (
           <Sidebar route={route.name} onHome={() => setRoute({ name: 'home' })} onModels={() => setRoute({ name: 'models' })} />
         )}
         <main className="flex min-w-0 flex-1 flex-col">
-          {route.name === 'home' ? (
+          {!checked ? null : route.name === 'home' ? (
             <Home onNavigate={setRoute} />
           ) : route.name === 'models' ? (
             <Models mode={route.firstRun ? 'firstrun' : 'manage'} onNavigate={setRoute} />

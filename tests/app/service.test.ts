@@ -262,6 +262,30 @@ describe('service: models and system', () => {
     expect(events).toEqual([{ type: 'model-error', id: 'whisper', message: 'Not enough disk space: need 5.0 GB free, have 1.0 GB.' }]);
   });
 
+  it('a download alone counts as busy, so closing the window shuts it down (and shutdown pauses it)', async () => {
+    let paused = false;
+    const { svc, events } = await mk(
+      fakeManager({ download: (_id, _p, signal) => new Promise((_res, rej) => signal?.addEventListener('abort', () => ((paused = true), rej(new Error('paused'))))) }),
+    );
+    expect(svc.busy).toBe(false);
+    await svc.models.download('whisper');
+    expect(svc.busy).toBe(true);
+    await svc.shutdown();
+    expect(paused).toBe(true);
+    expect(svc.busy).toBe(false);
+    expect(events).toEqual([{ type: 'model-paused', id: 'whisper' }]);
+  });
+
+  it('a pause that surfaces as any error is still a pause (decided by the abort, not the message)', async () => {
+    const { svc, events } = await mk(
+      fakeManager({ download: (_id, _p, signal) => new Promise((_res, rej) => signal?.addEventListener('abort', () => rej(new Error('cancelled')))) }),
+    );
+    await svc.models.download('whisper');
+    await svc.models.pause('whisper');
+    await svc.whenIdle();
+    expect(events).toEqual([{ type: 'model-paused', id: 'whisper' }]);
+  });
+
   it('refuses to delete a model while a job runs or while it is downloading', async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));

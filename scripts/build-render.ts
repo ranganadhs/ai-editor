@@ -1,9 +1,10 @@
-import { build } from 'esbuild';
 import { copyFile, mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export async function buildRender(root: string): Promise<string> {
+  // loaded on demand: the app's bundled main process must never need esbuild's JavaScript API
+  const { build } = await import('esbuild');
   const src = join(root, 'src', 'render');
   const out = resolve(root, 'dist', 'render');
   await mkdir(out, { recursive: true });

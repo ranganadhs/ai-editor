@@ -154,6 +154,17 @@ describe('Models', () => {
     await waitFor(() => expect(download).toHaveBeenCalledWith('qwen'));
   });
 
+  it('pausing during Download all frees the rows that were queued (they get buttons again)', async () => {
+    const { send } = setup({ models: [info('whisper'), info('kokoro'), info('qwen')], api: { models: { download: async () => {} } } });
+    await screen.findByText('Narration voice');
+    fireEvent.click(screen.getByRole('button', { name: 'Download all' }));
+    await waitFor(() => expect(row('Narration voice').getAttribute('data-state')).toBe('queued'));
+    await send({ type: 'model-paused', id: 'whisper' });
+    await waitFor(() => expect(row('Narration voice').getAttribute('data-state')).toBe('missing'));
+    expect(within(row('Narration voice')).getByRole('button', { name: 'Download' })).toBeTruthy();
+    expect(row('Script writer').getAttribute('data-state')).toBe('missing');
+  });
+
   it('manage mode has no Continue; a failing load shows Retry', async () => {
     setup({ mode: 'manage' });
     await screen.findByText('Speech recognition');
