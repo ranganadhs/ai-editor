@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Dashboard · Acme Campus</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="css/app.css"></head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand"><img src="img/logo.png" alt="Acme"> Acme Campus</div>
+    <nav>
+      <a href="dashboard.html">▦ Dashboard</a>
+      <a href="students.html">☺ Students</a>
+      <a href="analytics.html">▥ Analytics</a>
+      <a href="settings.html">⚙ Settings</a>
+      <a href="help.html">? Help</a>
+    </nav>
+  </aside>
+  <div class="main">
+    <header class="top">
+      <input id="global-search" placeholder="Search students, classes, fees…" aria-label="Search">
+      <span class="grow"></span>
+      <button class="iconbtn" id="bell" aria-label="Notifications">🔔<span class="badge">3</span></button>
+      <img class="avatar" src="img/avatar.svg" alt="">
+      <span id="who" class="hint"></span>
+      <button class="btn" id="signout">Sign out</button>
+    </header>
+    <div class="menu" id="notes">
+      <div class="item"><b>Fee receipt generated</b><div class="hint">Priya Sharma · 5 min ago</div></div>
+      <div class="item"><b>Leave request</b><div class="hint">Meera Nair · 1 h ago</div></div>
+      <div class="item"><b>Backup completed</b><div class="hint">Last night</div></div>
+    </div>
+    <main class="content">
+      <h1 class="page-title">Dashboard</h1>
+      <p class="sub">Today at a glance</p>
+      <div class="grid4">
+        <div class="card kpi"><div class="label skeleton">Students</div><div class="value skeleton">0000</div></div>
+        <div class="card kpi"><div class="label skeleton">Attendance</div><div class="value skeleton">0000</div></div>
+        <div class="card kpi"><div class="label skeleton">Fees collected</div><div class="value skeleton">0000</div></div>
+        <div class="card kpi"><div class="label skeleton">Open tickets</div><div class="value skeleton">0000</div></div>
+      </div>
+      <div class="grid2">
+        <div class="card"><b>Enrolment trend</b><div id="chart"><div class="skeleton" style="height:160px;margin-top:10px"></div></div></div>
+        <div class="card"><b>Admissions target</b><p class="hint">72% of this year's goal</p><div class="progress"><i id="bar"></i></div></div>
+      </div>
+      <div class="card" style="margin-top:16px"><b>Recent activity</b><div id="activity"><div class="skeleton" style="height:18px;margin:14px 0"></div><div class="skeleton" style="height:18px;margin:14px 0"></div><div class="skeleton" style="height:18px;margin:14px 0"></div></div></div>
+    </main>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script src="js/app.js"></script>
+<script src="js/dashboard.js"></script>
+</body></html>
