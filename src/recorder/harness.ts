@@ -265,6 +265,15 @@ app
       await sleep(800);
       mark('dashboard-scrolled');
       page.marks = marks;
+    } else if (scenario === 'dom-late') {
+      // a canvas that appears 2.5 s after the page opened and is removed 1.8 s later: only a check made in between sees it
+      const demo = await startDemoServers(join(fixtures, 'demo-app'));
+      try {
+        await session.loadURL(`${demo.appOrigin}/late.html`);
+        await sleep(6500);
+      } finally {
+        await demo.close();
+      }
     } else if (scenario === 'dom-blank') {
       await sleep(1500);
     } else if (scenario === 'dom-nav') {

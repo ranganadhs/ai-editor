@@ -10,6 +10,8 @@ declare global {
     __aiEditorDom?: (json: string) => void;
     __aiEditorDomOptions?: { maskSelectors?: string[] };
     __aiEditorDomStarted?: boolean;
+    /** Called by the recorder when a recording ends: sends the last events and checks, then stops rrweb in this page. */
+    __aiEditorDomStop?: () => void;
   }
 }
 
@@ -43,10 +45,11 @@ function start(): void {
     post({ k: 'events', events });
   };
   const timer = setInterval(flush, 250);
+  let stopRecording: (() => void) | undefined;
 
   const masks = window.__aiEditorDomOptions?.maskSelectors?.filter(Boolean) ?? [];
   try {
-    record({
+    stopRecording = record({
       emit(event) {
         batch.push(event);
         if (batch.length >= 50) flush();
@@ -63,18 +66,32 @@ function start(): void {
     post({ k: 'error', message: String((e as Error)?.message ?? e) });
   }
 
+  // what cannot be replayed (a chart, a video, a frame) can appear at any time: check again while the page lives,
+  // and say so only when the answer changed
+  let lastReport = '';
   const blockers = () => {
     const r = findReplayBlockers(document, { width: window.innerWidth, height: window.innerHeight });
+    const json = JSON.stringify([r.reasons, r.visibleImageUrls]);
+    if (json === lastReport) return;
+    lastReport = json;
     post({ k: 'blockers', reasons: r.reasons, visibleImageUrls: r.visibleImageUrls });
   };
-  const afterLoad = () => setTimeout(blockers, 1000);
+  const checker = setInterval(blockers, 1000);
+  const afterLoad = () => setTimeout(blockers, 300);
   if (document.readyState === 'complete') afterLoad();
   else window.addEventListener('load', afterLoad, { once: true });
-  window.addEventListener('pagehide', () => {
+  const finish = () => {
     clearInterval(timer);
+    clearInterval(checker);
     flush();
     blockers();
-  });
+  };
+  window.addEventListener('pagehide', finish);
+  window.__aiEditorDomStop = () => {
+    finish();
+    stopRecording?.();
+    window.removeEventListener('pagehide', finish);
+  };
 }
 
 // iframes are recorded by the top page's rrweb; running again inside them would mix sessions

@@ -91,6 +91,13 @@ describe.skipIf(!process.env.RUN_INTEGRATION)('DOM recording of the demo app (re
 });
 
 describe.skipIf(!process.env.RUN_INTEGRATION)('DOM recording edge cases (real Electron)', () => {
+  it('dom-late: a chart that appeared and disappeared mid-page still makes the page non-replayable', async () => {
+    const late = await runHarness('dom-late');
+    const [s] = await sessionsOf(late.root);
+    expect(s).toMatchObject({ replayable: false });
+    expect(s.reasons).toContain('canvas');
+  }, 120_000);
+
   it('dom-blank: a recording that never loads a page has domRecording false and still succeeds', async () => {
     const blank = await runHarness('dom-blank');
     expect((await readJson(projectPaths(blank.root).meta, ProjectMetaSchema)).domRecording).toBe(false);

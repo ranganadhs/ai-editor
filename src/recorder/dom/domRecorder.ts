@@ -39,8 +39,10 @@ const BINDING = '__aiEditorDom';
 
 interface OpenSession extends DomSession {
   error: boolean;
-  blockers: string[];
-  visibleImageUrls: string[];
+  blockers: Set<string>;
+  visibleImageUrls: Set<string>;
+  /** A full snapshot arrived: without one the page cannot be rebuilt at all. */
+  hasSnapshot: boolean;
 }
 
 export class DomRecorder implements DomCapture {
@@ -97,7 +99,7 @@ export class DomRecorder implements DomCapture {
   private open(id: string, url: string, startMs: number): OpenSession {
     const prev = this.order[this.order.length - 1];
     if (prev) prev.endMs = startMs;
-    const s: OpenSession = { id, url, startMs, endMs: startMs, replayable: true, reasons: [], error: false, blockers: [], visibleImageUrls: [] };
+    const s: OpenSession = { id, url, startMs, endMs: startMs, replayable: true, reasons: [], error: false, blockers: new Set(), visibleImageUrls: new Set(), hasSnapshot: false };
     this.sessions.set(id, s);
     this.order.push(s);
     return s;
@@ -121,6 +123,7 @@ export class DomRecorder implements DomCapture {
       if (!events.length) return;
       if (!this.sessions.has(id)) this.open(id, '', this.clock.toT(events[0].timestamp));
       for (const e of events) {
+        if (e.type === 2) this.sessions.get(id)!.hasSnapshot = true;
         const line: DomLine = { s: id, t: this.clock.toT(e.timestamp), e };
         this.buffer.push(JSON.stringify(line));
         this.eventCount++;
@@ -130,8 +133,9 @@ export class DomRecorder implements DomCapture {
     const s = this.sessions.get(id);
     if (!s) return;
     if (msg.k === 'blockers') {
-      s.blockers = Array.isArray(msg.reasons) ? msg.reasons.map(String) : [];
-      s.visibleImageUrls = Array.isArray(msg.visibleImageUrls) ? msg.visibleImageUrls.map(String) : [];
+      // checks are repeated while the page lives: anything seen at any time counts (a chart can appear after the first check)
+      for (const r of Array.isArray(msg.reasons) ? msg.reasons : []) s.blockers.add(String(r));
+      for (const u of Array.isArray(msg.visibleImageUrls) ? msg.visibleImageUrls : []) s.visibleImageUrls.add(String(u));
     }
     else if (msg.k === 'error') s.error = true;
   }
@@ -146,14 +150,17 @@ export class DomRecorder implements DomCapture {
 
   private finish(missing: MissingAsset[]): DomSession[] {
     return this.order.map((s) => {
-      const blockers = [...s.blockers, ...(s.error ? ['rrweb-error'] : [])];
+      const blockers = [...s.blockers, ...(s.error ? ['rrweb-error'] : []), ...(s.hasSnapshot ? [] : ['no-snapshot'])].sort();
       const mine = missing.filter((m) => m.session === s.id);
-      const { replayable, reasons } = sessionReplayable(blockers, s.visibleImageUrls, mine);
+      const { replayable, reasons } = sessionReplayable(blockers, [...s.visibleImageUrls], mine);
       return { id: s.id, url: s.url, startMs: s.startMs, endMs: s.endMs, replayable, reasons };
     });
   }
 
   async stop(): Promise<DomSummary> {
+    // the page sends what it still holds and stops recording (the connection outlives the page, and a page that keeps
+    // recording would feed its events into the next recording); its messages arrive while `running` is still true
+    await this.cdp.send('Runtime.evaluate', { expression: 'window.__aiEditorDomStop && window.__aiEditorDomStop()' }).catch(() => {});
     this.running = false;
     this.off?.();
     this.off = null;

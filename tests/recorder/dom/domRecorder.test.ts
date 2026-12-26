@@ -83,27 +83,75 @@ describe('DomRecorder', () => {
     const rec = make();
     await rec.start({ dir, clock });
     cdp.page({ k: 'start', session: 'a', url: 'http://x/', epochMs: START });
+    cdp.page({ k: 'events', session: 'a', events: [ev(0, 2)] });
     cdp.page({ k: 'blockers', session: 'a', reasons: ['canvas'], visibleImageUrls: [] });
     cdp.page({ k: 'start', session: 'b', url: 'http://x/2', epochMs: START + 10 });
+    cdp.page({ k: 'events', session: 'b', events: [ev(0, 2)] });
+    cdp.page({ k: 'events', session: 'b', events: [ev(10, 2)] });
     cdp.page({ k: 'blockers', session: 'b', reasons: [], visibleImageUrls: [] });
     const { sessions } = await rec.stop();
     expect(sessions.find((s) => s.id === 'a')).toMatchObject({ replayable: false, reasons: ['canvas'] });
     expect(sessions.find((s) => s.id === 'b')).toMatchObject({ replayable: true, reasons: [] });
   });
 
-  it('a later blockers message replaces an earlier one', async () => {
+  it('blockers reported at different times are combined: a canvas that was there at any time counts', async () => {
     const rec = make();
     await rec.start({ dir, clock });
     cdp.page({ k: 'start', session: 'a', url: 'http://x/', epochMs: START });
-    cdp.page({ k: 'blockers', session: 'a', reasons: ['canvas'], visibleImageUrls: [] });
+    cdp.page({ k: 'events', session: 'a', events: [ev(0, 2)] });
+    cdp.page({ k: 'blockers', session: 'a', reasons: ['canvas'], visibleImageUrls: ['http://x/a.png'] });
+    cdp.page({ k: 'blockers', session: 'a', reasons: ['media'], visibleImageUrls: ['http://x/b.png'] });
     cdp.page({ k: 'blockers', session: 'a', reasons: [], visibleImageUrls: [] });
-    expect((await rec.stop()).sessions[0].replayable).toBe(true);
+    expect((await rec.stop()).sessions[0]).toMatchObject({ replayable: false, reasons: ['canvas', 'media'] });
+  });
+
+  it('visible image urls from different checks are combined', async () => {
+    const rec = make();
+    await rec.start({ dir, clock });
+    cdp.page({ k: 'start', session: 'a', url: 'http://x/', epochMs: START });
+    cdp.page({ k: 'events', session: 'a', events: [ev(0, 2)] });
+    cdp.page({ k: 'blockers', session: 'a', reasons: [], visibleImageUrls: ['http://x/a.png'] });
+    cdp.page({ k: 'blockers', session: 'a', reasons: [], visibleImageUrls: ['http://x/b.png'] });
+    for (const url of ['http://x/a.png', 'http://x/b.png']) {
+      cdp.emit('Network.requestWillBeSent', { requestId: url, type: 'Image', request: { url } });
+      cdp.emit('Network.loadingFailed', { requestId: url, errorText: 'x' });
+    }
+    expect((await rec.stop()).sessions[0]).toMatchObject({ replayable: false, reasons: ['asset-missing:Image'] });
+  });
+
+  it('a session that never produced a full snapshot is not replayable', async () => {
+    const rec = make();
+    await rec.start({ dir, clock });
+    cdp.page({ k: 'events', session: 'ghost', events: [ev(5)] }); // incremental events from a page that was already running
+    cdp.page({ k: 'start', session: 'b', url: 'http://x/', epochMs: START + 20 });
+    expect((await rec.stop()).sessions).toMatchObject([
+      { id: 'ghost', replayable: false, reasons: ['no-snapshot'] },
+      { id: 'b', replayable: false, reasons: ['no-snapshot'] },
+    ]);
+  });
+
+  it('stop asks the page to send what it has and stop recording, before the binding is removed', async () => {
+    cdp.answers.set('Runtime.evaluate', () => {
+      cdp.page({ k: 'events', session: 'a', events: [ev(900)] }); // the page's last batch arrives while it is told to stop
+      return {};
+    });
+    const rec = make();
+    await rec.start({ dir, clock });
+    cdp.page({ k: 'start', session: 'a', url: 'http://x/', epochMs: START });
+    cdp.page({ k: 'events', session: 'a', events: [ev(0, 2)] });
+    await rec.stop();
+    const methods = cdp.calls.map((c) => c.method);
+    const evalCall = cdp.calls.find((c) => c.method === 'Runtime.evaluate');
+    expect(String(evalCall?.params.expression)).toContain('__aiEditorDomStop');
+    expect(methods.indexOf('Runtime.evaluate')).toBeLessThan(methods.indexOf('Runtime.removeBinding'));
+    expect((await lines()).map((l) => l.t)).toEqual([0, 900]);
   });
 
   it('an error message marks the session non-replayable', async () => {
     const rec = make();
     await rec.start({ dir, clock });
     cdp.page({ k: 'start', session: 'a', url: 'http://x/', epochMs: START });
+    cdp.page({ k: 'events', session: 'a', events: [ev(0, 2)] });
     cdp.page({ k: 'error', session: 'a', message: 'boom' });
     expect((await rec.stop()).sessions[0]).toMatchObject({ replayable: false, reasons: ['rrweb-error'] });
   });
@@ -165,9 +213,11 @@ describe('DomRecorder', () => {
     const rec = make();
     await rec.start({ dir, clock });
     cdp.page({ k: 'start', session: 'a', url: 'http://x/', epochMs: START });
+    cdp.page({ k: 'events', session: 'a', events: [ev(0, 2)] });
     cdp.emit('Network.requestWillBeSent', { requestId: 'c', type: 'Font', request: { url: 'http://x/f.woff2' } });
     cdp.emit('Network.loadingFailed', { requestId: 'c', errorText: 'x' });
     cdp.page({ k: 'start', session: 'b', url: 'http://x/2', epochMs: START + 50 });
+    cdp.page({ k: 'events', session: 'b', events: [ev(0, 2)] });
     const { sessions } = await rec.stop();
     expect(sessions.map((s) => [s.id, s.replayable])).toEqual([['a', false], ['b', true]]);
   });
@@ -176,6 +226,7 @@ describe('DomRecorder', () => {
     const rec = make();
     await rec.start({ dir, clock });
     cdp.page({ k: 'start', session: 'a', url: 'http://x/', epochMs: START });
+    cdp.page({ k: 'events', session: 'a', events: [ev(0, 2)] });
     cdp.emit('Network.requestWillBeSent', { requestId: 'm', type: 'Image', request: { url: 'http://x/hero.png' } });
     cdp.emit('Network.loadingFailed', { requestId: 'm', errorText: 'x' });
     cdp.page({ k: 'blockers', session: 'a', reasons: [], visibleImageUrls: ['http://x/hero.png'] });
