@@ -5,6 +5,7 @@ import { Home } from './screens/Home';
 import { Heard } from './screens/Heard';
 import { Job } from './screens/Job';
 import { Record } from './screens/Record';
+import { ScriptReview } from './screens/ScriptReview';
 import type { Route } from './router';
 
 export function App() {
@@ -22,6 +23,8 @@ export function App() {
             <Job key={`${route.root}-${route.kind}`} root={route.root} kind={route.kind} onNavigate={setRoute} />
           ) : route.name === 'review' && route.tab === 'heard' ? (
             <Heard key={route.root} root={route.root} onNavigate={setRoute} />
+          ) : route.name === 'review' ? (
+            <ScriptReview key={route.root} root={route.root} onNavigate={setRoute} />
           ) : (
             <p className="p-8 text-muted">Coming up: {route.name}</p>
           )}
