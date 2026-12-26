@@ -3,7 +3,7 @@ import { realStageFns } from '../../engine/stages';
 import type { StageFns } from '../../pipeline';
 import { projectPaths } from '../../project/paths';
 import { readJson } from '../../project/store';
-import { ScriptSchema, TranscriptSchema, type StageName } from '../../project/types';
+import { ProjectMetaSchema, ScriptSchema, TranscriptSchema, type StageName } from '../../project/types';
 import { listProjects } from '../../projects/index';
 import { recoverProject } from '../../recorder/recorder';
 import { invalidateFrom } from '../../review/invalidate';
@@ -11,9 +11,12 @@ import { addGlossaryTerm, removeGlossaryTerm } from '../../review/glossary';
 import { getScriptReview, getTranscriptReview } from '../../review/readModels';
 import { editBeatText, restoreDropped } from '../../review/script';
 import { applyWordEdit, editTranscript, replaceLineText, unsureGroups } from '../../review/transcript';
+import { setProjectSettings } from '../../projects/settings';
+import { getPreview } from '../../review/preview';
 import { approveScript } from '../../stages/rewrite';
 import type { Api, JobEvent, JobKind, ProjectCard } from '../api';
 import { JobRunner } from './jobs';
+import { exportClip, VOICES, voiceSample } from './media';
 import { serviceStageFns } from './ollama';
 
 const BUSY = 'This project is busy. Wait for it to finish or cancel it.';
@@ -24,6 +27,9 @@ export interface AppService {
   jobs: Omit<Api['jobs'], 'onEvent'>;
   transcript: Api['transcript'];
   script: Api['script'];
+  settings: Api['settings'];
+  preview: Api['preview'];
+  media: Api['media'];
   /** Resolves when the background job (if any) has settled. Used by tests and by shutdown. */
   whenIdle(): Promise<void>;
 }
@@ -33,6 +39,8 @@ export interface ServiceDeps {
   /** Stage implementations; defaults to the real ones with Ollama started around the rewrite. */
   fns?: StageFns;
   emit: (e: JobEvent) => void;
+  /** Asks where to save the clip (a save dialog); null means the user cancelled. */
+  chooseDest?: (defaultName: string) => Promise<string | null>;
 }
 
 export function createService(deps: ServiceDeps): AppService {
@@ -145,6 +153,32 @@ export function createService(deps: ServiceDeps): AppService {
       async approve(root) {
         assertIdle(root);
         await approveScript(root);
+      },
+    },
+    settings: {
+      async get(root) {
+        return (await readJson(projectPaths(root).meta, ProjectMetaSchema)).settings ?? {};
+      },
+      async set(root, patch) {
+        assertIdle(root);
+        return (await setProjectSettings(root, patch)).settings ?? {};
+      },
+      async voices() {
+        return VOICES;
+      },
+      voiceSample: (voice) => voiceSample(voice),
+    },
+    preview: { get: (root) => getPreview(root) },
+    media: {
+      async finalUrl(root) {
+        return pathToFileURL(projectPaths(root).final).href;
+      },
+      async export(root) {
+        const meta = await readJson(projectPaths(root).meta, ProjectMetaSchema);
+        const dest = await deps.chooseDest?.(`${(meta.name ?? 'clip').replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'clip'}.mp4`);
+        if (!dest) return { cancelled: true as const };
+        await exportClip(root, dest);
+        return { saved: dest };
       },
     },
     async whenIdle() {
