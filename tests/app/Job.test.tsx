@@ -13,7 +13,7 @@ const info = (over: Partial<JobInfo> = {}): JobInfo => ({ root: ROOT, kind: 'pro
 const card = (over: Partial<ProjectCard> = {}): ProjectCard => ({ id: 'a', root: ROOT, name: 'Add a customer', createdAt: '2026-12-26T00:00:00Z', srcDurationMs: 222_000, status: 'recorded', job: null, flagged: null, ...over });
 const review = (words: [string, number?][]): TranscriptReview => ({
   lines: words.length ? [{ id: 0, startMs: 0, endMs: 3000, words: words.map(([text, c], index) => ({ index, text, confidence: c ?? 0.9, unsure: false })) }] : [],
-  groups: [], unsureCount: 0, threshold: 0.55,
+  groups: [], unsureCount: 0, threshold: 0.55, glossary: [],
 });
 
 function setup(opts: { kind?: 'process' | 'make' | 'rerender'; current?: JobInfo | null; list?: ProjectCard[]; api?: Parameters<typeof fakeApi>[0] } = {}) {

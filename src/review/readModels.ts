@@ -1,7 +1,7 @@
 import type { ZodType } from 'zod';
 import { projectPaths } from '../project/paths';
 import { readEvents, readJson } from '../project/store';
-import { ProjectMetaSchema, ScriptSchema, TranscriptSchema, type Script } from '../project/types';
+import { ProjectMetaSchema, ScriptSchema, TranscriptSchema, type GlossaryEntry, type Script } from '../project/types';
 import { suggestWords, type Suggestion } from './suggest';
 import { DEFAULT_UNSURE_THRESHOLD, transcriptLines, unsureGroups, type TranscriptLine, type UnsureGroup } from './transcript';
 
@@ -21,6 +21,8 @@ export interface TranscriptReview {
   /** Number of words in doubt (not groups). */
   unsureCount: number;
   threshold: number;
+  /** The project's glossary, so the screen can show what the recognizer has been taught. */
+  glossary: GlossaryEntry[];
 }
 
 /** Everything the "Check what we heard" screen shows. */
@@ -39,6 +41,7 @@ export async function getTranscriptReview(root: string, threshold?: number): Pro
     groups,
     unsureCount: groups.reduce((n, g) => n + g.count, 0),
     threshold: limit,
+    glossary: meta.glossary,
   };
 }
 

@@ -53,6 +53,7 @@ describe('getTranscriptReview', () => {
     const { root } = await project();
     const r = await getTranscriptReview(root);
     expect(r.threshold).toBe(0.55);
+    expect(r.glossary).toEqual([{ term: 'Acme Dashboard' }]);
     expect(r.lines.flatMap((l) => l.words).length).toBe(8);
     expect(r.groups.map((g) => g.key)).toEqual(['costumer', 'safe']);
     expect(r.groups[0].suggestions[0]).toEqual({ text: 'customer', source: 'screen' });

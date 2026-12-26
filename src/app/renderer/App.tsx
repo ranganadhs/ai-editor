@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Home } from './screens/Home';
+import { Heard } from './screens/Heard';
 import { Job } from './screens/Job';
 import { Record } from './screens/Record';
 import type { Route } from './router';
@@ -19,6 +20,8 @@ export function App() {
             <Record onNavigate={setRoute} />
           ) : route.name === 'job' ? (
             <Job key={`${route.root}-${route.kind}`} root={route.root} kind={route.kind} onNavigate={setRoute} />
+          ) : route.name === 'review' && route.tab === 'heard' ? (
+            <Heard key={route.root} root={route.root} onNavigate={setRoute} />
           ) : (
             <p className="p-8 text-muted">Coming up: {route.name}</p>
           )}
