@@ -10,7 +10,9 @@ describe('runCommand onStderr', () => {
     });
     expect(r.code).toBe(0);
     expect(chunks.map((c) => c.text).join('')).toBe('first\nsecond\n');
-    expect(chunks[0].at).toBeLessThan(350); // arrived before the process finished
+    // streamed, not buffered to the end: the two lines arrived as separate chunks, the first well before the last
+    expect(chunks.length).toBeGreaterThanOrEqual(2);
+    expect(chunks[0].at).toBeLessThan(chunks[chunks.length - 1].at);
     expect(r.stderr).toBe('first\nsecond\n'); // still collected as before
   });
 

@@ -21,6 +21,7 @@ export function Record({ onNavigate, pollMs = 500 }: { onNavigate: (r: Route) =>
   const [address, setAddress] = useState('');
   const [pageUrl, setPageUrl] = useState('');
   const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false); // stop was pressed: the video is still being assembled
   const [problem, setProblem] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -72,6 +73,7 @@ export function Record({ onNavigate, pollMs = 500 }: { onNavigate: (r: Route) =>
 
   const stop = async () => {
     setBusy(true);
+    setSaving(true);
     setProblem(null);
     try {
       const { root } = await api.record.stop();
@@ -80,6 +82,7 @@ export function Record({ onNavigate, pollMs = 500 }: { onNavigate: (r: Route) =>
     } catch (e) {
       fail(e);
       setBusy(false);
+      setSaving(false);
     }
   };
 
@@ -95,7 +98,7 @@ export function Record({ onNavigate, pollMs = 500 }: { onNavigate: (r: Route) =>
     }
   };
 
-  const recording = status.running;
+  const recording = status.running || saving;
   const notice = problem ?? null;
 
   return (
@@ -135,7 +138,7 @@ export function Record({ onNavigate, pollMs = 500 }: { onNavigate: (r: Route) =>
         <aside className="flex w-[320px] shrink-0 flex-col gap-4 border-l border-line bg-surface p-6">
           {recording ? (
             <>
-              <p className="flex items-center gap-2 text-sm font-semibold text-rec"><span className="h-2 w-2 rounded-full bg-rec" />Recording</p>
+              <p className="flex items-center gap-2 text-sm font-semibold text-rec"><span className="h-2 w-2 rounded-full bg-rec" />{saving ? 'Saving your recording…' : 'Recording'}</p>
               <p className="font-mono text-5xl font-semibold tracking-wide">{clock(status.elapsedMs)}</p>
               <p className="text-sm text-muted">Talk as you normally would. Fillers and mistakes are fine — we’ll clean them up.</p>
               <p className="text-xs font-semibold uppercase tracking-wider text-muted">Captured so far</p>

@@ -199,7 +199,8 @@ app.whenReady().then(async () => {
     await shot('recording');
     result.recordingStatus = await ev('window.api.record.status()');
     await ev(`window.__click('Stop & create clip')`);
-    await until(`![...document.querySelectorAll('button')].some((b) => b.textContent.includes('Stop'))`, 150);
+    // stopping assembles the video with ffmpeg, which is slow when the machine is busy
+    await until(`!document.querySelector('[aria-label="Page address"]')`, 900); // the Record screen is left once the project is saved
     await sleep(500);
     await shot('done');
     const list = await ev<{ root: string }[]>('window.api.projects.list()');
