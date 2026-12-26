@@ -27,6 +27,11 @@ export class ElectronReplayBackend implements ReplayBackend {
   private readonly windows = new Map<string, Promise<Replay>>();
   private index: AssetIndex | null = null;
 
+  /** How many replay windows were ever opened (zero when no shot needed the replay). */
+  get windowCount(): number {
+    return this.windows.size;
+  }
+
   constructor(
     private readonly dom: { dir: string; sessions: DomSession[] },
     private readonly viewport: { width: number; height: number },

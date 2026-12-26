@@ -14,7 +14,7 @@ import { readEvents, readJson, writeJson } from '../../src/project/store';
 import { ProjectMetaSchema, type Beat, type VoiceManifest } from '../../src/project/types';
 import { buildRender } from '../../scripts/build-render';
 import { PKG_ROOT } from '../../src/config';
-import { parseRenderProgress, renderScales, runRender, sourceFrameSize } from '../../src/stages/render';
+import { loadRenderDom, parseRenderProgress, renderScales, renderSource, runRender, sourceFrameSize } from '../../src/stages/render';
 import type { ProjectMeta } from '../../src/project/types';
 
 describe('parseRenderProgress', () => {
@@ -37,6 +37,38 @@ const metaOf = (over: Partial<ProjectMeta> = {}): ProjectMeta => ({
   glossary: [],
   stages: {},
   ...over,
+});
+
+describe('renderSource and loadRenderDom', () => {
+  const sessions = [{ id: 'a', url: 'http://x/', startMs: 0, endMs: 1000, replayable: true, reasons: [] }];
+  async function withDom(files: boolean) {
+    const root = await mkdtemp(join(tmpdir(), 'dp-renderdom-'));
+    if (files) {
+      const p = projectPaths(root);
+      await mkdir(p.domDir, { recursive: true });
+      await writeFile(p.domSessions, JSON.stringify({ sessions }));
+    }
+    return root;
+  }
+
+  it('source defaults to auto and follows the setting', () => {
+    expect(renderSource(metaOf())).toBe('auto');
+    expect(renderSource(metaOf({ settings: { source: 'pixel' } }))).toBe('pixel');
+  });
+
+  it('an old project (no domRecording) gets no dom, even if files exist', async () => {
+    expect(await loadRenderDom(await withDom(true), metaOf())).toBeNull();
+    expect(await loadRenderDom(await withDom(true), metaOf({ domRecording: false }))).toBeNull();
+  });
+
+  it('a domRecording project without sessions.json gets no dom', async () => {
+    expect(await loadRenderDom(await withDom(false), metaOf({ domRecording: true }))).toBeNull();
+  });
+
+  it('a domRecording project gets its folder and sessions', async () => {
+    const root = await withDom(true);
+    expect(await loadRenderDom(root, metaOf({ domRecording: true }))).toEqual({ dir: projectPaths(root).domDir, sessions });
+  });
 });
 
 describe('renderScales and sourceFrameSize', () => {
@@ -93,9 +125,16 @@ describe.skipIf(!process.env.RUN_INTEGRATION)('runRender (integration)', () => {
     await writeJson(p.zoomPlan, zoomPlan);
 
     const progress: number[] = [];
-    const out = await runRender(root, (f) => {
-      if (f !== null) progress.push(f);
-    });
+    const lines: string[] = [];
+    const out = await runRender(
+      root,
+      (f) => {
+        if (f !== null) progress.push(f);
+      },
+      undefined,
+      (l) => lines.push(l),
+    );
+    expect(lines).toEqual([]); // an old, pixel-only project makes no replay requests and logs nothing about them
     await expect(access(`${out.replace(/\.mp4$/, '')}.partial.mp4`)).rejects.toThrow(); // no temp file left behind
     expect(progress.length).toBeGreaterThan(0);
     progress.slice(1).forEach((f, i) => expect(f).toBeGreaterThanOrEqual(progress[i]));

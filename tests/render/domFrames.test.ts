@@ -111,6 +111,19 @@ describe('DomFrameService.frame', () => {
   });
 });
 
+describe('DomFrameService.stats', () => {
+  it('counts requested, served from the replay, and fallen back frames (reused frames count as served)', async () => {
+    const svc = make(0);
+    await svc.frame(req());
+    await svc.frame(req()); // reused
+    backend.behave = () => {
+      throw new Error('x');
+    };
+    await svc.frame(req({ srcMs: 5000 }));
+    expect(svc.stats).toEqual({ requested: 3, served: 2, fellBack: 1 });
+  });
+});
+
 describe('DomFrameService.close', () => {
   it('closes the backend', async () => {
     await make().close();

@@ -8,6 +8,7 @@ import { PKG_ROOT } from '../config';
 import type { RenderJob } from '../core/compositor';
 import { remapEvents } from '../core/timemap';
 import { buildNarrationTrack, extractFrames } from '../lib/ffmpeg';
+import { readDomSessions } from '../project/dom';
 import { projectPaths } from '../project/paths';
 import { readEvents, readJson, writeJson } from '../project/store';
 import {
@@ -90,10 +91,23 @@ export function sourceFrameSize(meta: ProjectMeta): { width: number; height: num
   return { width: meta.viewport.width * meta.viewport.dpr, height: meta.viewport.height * meta.viewport.dpr };
 }
 
+export function renderSource(meta: ProjectMeta): 'auto' | 'pixel' {
+  return meta.settings?.source ?? 'auto';
+}
+
+/** The recorded pages for the render, or null for a project without a DOM recording (it renders from the video alone). */
+export async function loadRenderDom(root: string, meta: ProjectMeta): Promise<RenderJob['dom']> {
+  if (meta.domRecording !== true) return null;
+  const sessions = await readDomSessions(root);
+  return sessions ? { dir: projectPaths(root).domDir, sessions } : null;
+}
+
 export async function runRender(
   root: string,
   report?: (fraction: number | null, detail?: string) => void,
   signal?: AbortSignal,
+  /** Receives the render's own log lines (which page sessions used the replay, how many frames it served). */
+  log?: (line: string) => void,
 ): Promise<string> {
   const p = projectPaths(root);
   const meta = await readJson(p.meta, ProjectMetaSchema);
@@ -122,8 +136,8 @@ export async function runRender(
     events,
     framesDir: p.framesDir,
     ...renderScales(meta),
-    source: meta.settings?.source ?? 'auto',
-    dom: null,
+    source: renderSource(meta),
+    dom: await loadRenderDom(root, meta),
   };
   await writeJson(p.renderJob, job);
 
@@ -146,6 +160,7 @@ export async function runRender(
     for (const line of lines) {
       const f = parseRenderProgress(line);
       if (f !== null) report?.(f, 'rendering frames');
+      else if (line.startsWith('SOURCE ') || line.startsWith('DOM ')) log?.(line);
     }
   });
   const onAbort = () => child.kill('SIGTERM');

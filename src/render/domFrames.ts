@@ -23,6 +23,8 @@ export interface ReplayBackend {
  */
 export class DomFrameService {
   private last: { key: string; buf: Buffer } | null = null;
+  /** Frames asked for, served from the replay (including reused ones), and given up on (the caller used the video instead). */
+  readonly stats = { requested: 0, served: 0, fellBack: 0 };
   private readonly warned = new Set<string>();
   private readonly retries: number;
   private readonly log: (line: string) => void;
@@ -69,13 +71,19 @@ export class DomFrameService {
 
   /** The frame for a request, or null when the replay keeps failing. */
   async frame(req: DomFrameRequest): Promise<Buffer | null> {
+    this.stats.requested++;
     const key = JSON.stringify([req.session, req.srcMs, req.view, req.outW, req.outH]);
-    if (this.last?.key === key) return this.last.buf;
+    if (this.last?.key === key) {
+      this.stats.served++;
+      return this.last.buf;
+    }
     try {
       const buf = await this.capture(req, this.retries);
       this.last = { key, buf };
+      this.stats.served++;
       return buf;
     } catch (e) {
+      this.stats.fellBack++;
       this.warn(req.session, `a frame could not be replayed, using the recorded video for it (${(e as Error).message})`);
       return null;
     }
