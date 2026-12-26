@@ -50,6 +50,7 @@ export async function runVoice(
   root: string,
   cfg: Config = DEFAULTS,
   report?: (fraction: number | null, detail?: string) => void,
+  signal?: AbortSignal,
 ): Promise<VoiceManifest> {
   const p = projectPaths(root);
   const script = await readJson(p.script, ScriptSchema);
@@ -90,6 +91,7 @@ export async function runVoice(
   try {
     await nextJson(); // {"ready": true}
     for (const [i, beat] of script.beats.entries()) {
+      if (signal?.aborted) throw new Error('cancelled');
       const file = `${beat.id}.wav`;
       const out = join(p.voiceDir, file);
       child.stdin.write(JSON.stringify({ id: beat.id, text: applyPronunciation(beat.text, meta.glossary), out }) + '\n');

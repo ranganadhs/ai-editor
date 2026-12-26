@@ -14,7 +14,8 @@ export interface JobInfo {
   detail?: string;
   state: 'running' | 'cancelling';
 }
-export type JobEvent = (PipelineEvent | { type: 'cancelled' }) & { root: string; kind: JobKind };
+/** `jobKind` (not `kind`): the engine's `stopped-for-review` event already uses `kind` for transcript/script. */
+export type JobEvent = PipelineEvent & { root: string; jobKind: JobKind };
 
 export interface ProjectCard {
   id: string;

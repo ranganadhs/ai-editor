@@ -59,12 +59,13 @@ export async function runTranscribe(
   run: typeof runCommand = runCommand,
   cfg: Config = DEFAULTS,
   report?: (fraction: number | null, detail?: string) => void,
+  signal?: AbortSignal,
 ): Promise<Transcript> {
   const p = projectPaths(root);
   const meta = await readJson(p.meta, ProjectMetaSchema);
   await mkdir(resolve(p.audio16k, '..'), { recursive: true });
 
-  const prep = await run('ffmpeg', ['-y', '-i', p.mic, '-ar', '16000', '-ac', '1', p.audio16k]);
+  const prep = await run('ffmpeg', ['-y', '-i', p.mic, '-ar', '16000', '-ac', '1', p.audio16k], { signal });
   if (prep.code === 127) throw new Error('ffmpeg not found; install it with: brew install ffmpeg');
   if (prep.code !== 0) throw new Error(`ffmpeg could not prepare ${p.mic}: ${prep.stderr.trim().split('\n').slice(-2).join(' ')}`);
 
@@ -77,6 +78,7 @@ export async function runTranscribe(
   }
   let pending = '';
   const w = await run('whisper-cli', args, {
+    signal,
     onStderr: (chunk) => {
       pending += chunk;
       const lines = pending.split(/[\r\n]+/);

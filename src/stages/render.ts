@@ -30,7 +30,11 @@ export function parseRenderProgress(line: string): number | null {
   return Number(m[1]) / Number(m[2]);
 }
 
-export async function runRender(root: string, report?: (fraction: number | null, detail?: string) => void): Promise<string> {
+export async function runRender(
+  root: string,
+  report?: (fraction: number | null, detail?: string) => void,
+  signal?: AbortSignal,
+): Promise<string> {
   const p = projectPaths(root);
   const meta = await readJson(p.meta, ProjectMetaSchema);
   const timeMap = await readJson(p.timeMap, TimeMapSchema);
@@ -81,6 +85,9 @@ export async function runRender(root: string, report?: (fraction: number | null,
       if (f !== null) report?.(f, 'rendering frames');
     }
   });
+  const onAbort = () => child.kill('SIGTERM');
+  signal?.addEventListener('abort', onAbort, { once: true });
+  if (signal?.aborted) onAbort();
   const code: number = await new Promise((res) => {
     child.on('error', (err) => {
       stderr += `could not start electron: ${err.message}`;
@@ -88,6 +95,8 @@ export async function runRender(root: string, report?: (fraction: number | null,
     });
     child.on('close', (c) => res(c ?? 1));
   });
+  signal?.removeEventListener('abort', onAbort);
+  if (signal?.aborted) throw new Error('cancelled');
   if (code !== 0) {
     throw new Error(`render failed (exit ${code}): ${stderr.trim().split('\n').slice(-6).join(' | ')}`);
   }

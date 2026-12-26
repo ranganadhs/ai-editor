@@ -17,6 +17,8 @@ export interface PipelineResult {
   reviewKind?: 'transcript' | 'script';
   ran: StageName[];
   reviewPath?: string;
+  /** The run was cancelled by the user (a `cancelled` event was emitted). */
+  cancelled?: boolean;
 }
 
 async function recordStage(metaPath: string, stage: StageName): Promise<void> {
@@ -43,12 +45,13 @@ async function needsReview(root: string, auto: boolean): Promise<boolean> {
 
 export async function runPipeline(
   root: string,
-  opts: { from?: StageName; auto?: boolean; confidenceThreshold?: number },
+  opts: { from?: StageName; auto?: boolean; confidenceThreshold?: number; signal?: AbortSignal },
   fns: StageFns,
   onEvent?: (e: PipelineEvent) => void,
 ): Promise<PipelineResult> {
   const p = projectPaths(root);
   const ran: StageName[] = [];
+  const signal = opts.signal ?? new AbortController().signal;
   // a faulty listener must never stop the pipeline
   const emit = (e: PipelineEvent) => {
     try {
@@ -62,6 +65,11 @@ export async function runPipeline(
     emit({ type: 'stopped-for-review', kind: r.reviewKind, path: r.reviewPath });
     return r;
   };
+  const cancelled = (): PipelineResult => {
+    emit({ type: 'cancelled' });
+    return { stoppedForReview: false, ran, cancelled: true };
+  };
+  if (signal.aborted) return cancelled();
   let start = opts.from ? STAGES.indexOf(opts.from) : 0;
   if (!opts.from) {
     // a plain re-run must never throw away words the user already corrected; --from transcribe is the explicit way
@@ -77,11 +85,13 @@ export async function runPipeline(
   await invalidateFrom(root, STAGES[start]);
   if (STAGES[start] === 'transcribe') await rm(join(dirname(p.transcript), 'transcript.original.json'), { force: true });
   for (const stage of STAGES.slice(start)) {
+    if (signal.aborted) return cancelled();
     emit({ type: 'stage-start', stage });
     const t0 = Date.now();
     try {
-      await fns[stage](root, { report: (fraction, detail) => emit({ type: 'stage-progress', stage, fraction, detail }) });
+      await fns[stage](root, { report: (fraction, detail) => emit({ type: 'stage-progress', stage, fraction, detail }), signal });
     } catch (e) {
+      if (signal.aborted) return cancelled(); // a stage that died because we killed it is a cancel, not a failure
       const message = e instanceof Error ? e.message : String(e);
       emit({ type: 'error', stage, message });
       throw new Error(`stage '${stage}' failed: ${message}`, { cause: e });
@@ -89,6 +99,7 @@ export async function runPipeline(
     try {
       ran.push(stage);
       await recordStage(p.meta, stage);
+      if (signal.aborted) return cancelled();
       emit({ type: 'stage-done', stage, ms: Date.now() - t0 });
       if (stage === 'transcribe') {
         // the transcript is always shown for review; `auto` skips it only when no word is in doubt
