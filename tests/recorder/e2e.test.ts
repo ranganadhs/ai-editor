@@ -1,43 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { execFileSync, spawn } from 'node:child_process';
-import { createRequire } from 'node:module';
-import { mkdtemp, readFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { buildRecorder } from '../../scripts/build-recorder';
-import { PKG_ROOT } from '../../src/config';
+import { runHarness } from './helpers';
+import { execFileSync } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { extractFrames, probe } from '../../src/lib/ffmpeg';
 import { projectPaths } from '../../src/project/paths';
 import { readEvents, readJson } from '../../src/project/store';
 import { ProjectMetaSchema } from '../../src/project/types';
-
-const fixtures = resolve(PKG_ROOT, 'tests', 'recorder', 'fixtures');
-
-interface HarnessResult {
-  root: string;
-  elapsedMs: number;
-  notices: { kind: string; message: string }[];
-  page: Record<string, unknown>;
-}
-
-async function runHarness(scenario: string): Promise<HarnessResult> {
-  const bundle = await buildRecorder(PKG_ROOT);
-  const electron = createRequire(import.meta.url)('electron') as unknown as string;
-  const out = await mkdtemp(join(tmpdir(), `dp-harness-${scenario}-`));
-  const { stdout, stderr, code } = await new Promise<{ stdout: string; stderr: string; code: number }>((res) => {
-    const child = spawn(electron, [join(bundle, 'harness.cjs'), '--scenario', scenario, '--out', out, '--fixtures', fixtures], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let so = '';
-    let se = '';
-    child.stdout.on('data', (d) => (so += d));
-    child.stderr.on('data', (d) => (se += d));
-    child.on('close', (c) => res({ stdout: so, stderr: se, code: c ?? 1 }));
-  });
-  const line = stdout.split('\n').find((l) => l.startsWith('RESULT '));
-  if (code !== 0 || !line) throw new Error(`harness ${scenario} failed (exit ${code}): ${(stderr || stdout).split('\n').slice(-8).join(' | ')}`);
-  return JSON.parse(line.slice(7)) as HarnessResult;
-}
 
 describe.skipIf(!process.env.RUN_INTEGRATION)('recorder end to end (real Electron)', () => {
   it('basic: click, typing, scrolling and a page change are all recorded, and the project is valid', async () => {
@@ -68,7 +37,8 @@ describe.skipIf(!process.env.RUN_INTEGRATION)('recorder end to end (real Electro
     expect(nav.some((e) => e.type === 'navigate' && e.url.endsWith('page-b.html'))).toBe(true);
 
     const video = await probe(p.video);
-    expect(video).toMatchObject({ width: 1280, height: 720, videoCodec: 'h264' });
+    // recorded at 2 device pixels per CSS pixel
+    expect(video).toMatchObject({ width: 2560, height: 1440, videoCodec: 'h264' });
     expect(Math.abs(video.durationMs - r.elapsedMs)).toBeLessThanOrEqual(200);
     expect(meta.srcDurationMs).toBe(video.durationMs);
     expect((await probe(p.mic)).hasAudio).toBe(true);
@@ -81,7 +51,8 @@ describe.skipIf(!process.env.RUN_INTEGRATION)('recorder end to end (real Electro
     const moments = [clickT - 200, clickT + 150, clickT + 300, (linkClick?.t ?? clickT + 3000) - 250].map((ms) => Math.max(0.2, ms / 1000));
     const buttonLinesUp = (atSec: number): boolean => {
       const buf = execFileSync('ffmpeg', ['-v', 'error', '-ss', String(atSec), '-i', p.video, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { maxBuffer: 50_000_000 });
-      const [leftOutside, insideNearLeft, insideNearRight, rightOutside] = [92, 106, 294, 308].map((x) => buf[(130 * video.width + x) * 3]);
+      const k = video.width / 1280; // device pixels per CSS pixel
+      const [leftOutside, insideNearLeft, insideNearRight, rightOutside] = [92, 106, 294, 308].map((x) => buf[(130 * k * video.width + x * k) * 3]);
       return leftOutside > 250 && insideNearLeft < 245 && insideNearRight < 245 && rightOutside > 250;
     };
     expect(moments.some(buttonLinesUp), `button not where the log says at any of ${moments.join(', ')} s`).toBe(true);

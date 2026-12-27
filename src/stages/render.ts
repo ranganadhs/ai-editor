@@ -2,15 +2,18 @@ import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { buildRender } from '../../scripts/build-render';
 import { PKG_ROOT } from '../config';
 import type { RenderJob } from '../core/compositor';
 import { remapEvents } from '../core/timemap';
 import { buildNarrationTrack, extractFrames } from '../lib/ffmpeg';
+import { readDomSessions } from '../project/dom';
 import { projectPaths } from '../project/paths';
 import { readEvents, readJson, writeJson } from '../project/store';
 import {
   ProjectMetaSchema,
+  type ProjectMeta,
   TimeMapSchema,
   VoiceManifestSchema,
   ZoomPlanSchema,
@@ -78,10 +81,33 @@ export function parseRenderProgress(line: string): number | null {
   return Number(m[1]) / Number(m[2]);
 }
 
+/** Output scale from the project's quality setting, and the recorded frames' scale from the recording's dpr. */
+export function renderScales(meta: ProjectMeta): { outScale: number; srcScale: number } {
+  return { outScale: meta.settings?.quality === 'high' ? 2 : 1, srcScale: meta.viewport.dpr };
+}
+
+/** Pixel size of the recorded video: the view in CSS pixels times the recording's dpr. */
+export function sourceFrameSize(meta: ProjectMeta): { width: number; height: number } {
+  return { width: meta.viewport.width * meta.viewport.dpr, height: meta.viewport.height * meta.viewport.dpr };
+}
+
+export function renderSource(meta: ProjectMeta): 'auto' | 'pixel' {
+  return meta.settings?.source ?? 'auto';
+}
+
+/** The recorded pages for the render, or null for a project without a DOM recording (it renders from the video alone). */
+export async function loadRenderDom(root: string, meta: ProjectMeta): Promise<RenderJob['dom']> {
+  if (meta.domRecording !== true) return null;
+  const sessions = await readDomSessions(root);
+  return sessions ? { dir: projectPaths(root).domDir, sessions } : null;
+}
+
 export async function runRender(
   root: string,
   report?: (fraction: number | null, detail?: string) => void,
   signal?: AbortSignal,
+  /** Receives the render's own log lines (which page sessions used the replay, how many frames it served). */
+  log?: (line: string) => void,
 ): Promise<string> {
   const p = projectPaths(root);
   const meta = await readJson(p.meta, ProjectMetaSchema);
@@ -90,7 +116,7 @@ export async function runRender(
   const manifest = await readJson(p.voiceManifest, VoiceManifestSchema);
   const events = remapEvents(await readEvents(p.events), timeMap);
 
-  const srcFrameCount = await extractFrames(p.video, p.framesDir, meta.viewport, meta.fps);
+  const srcFrameCount = await extractFrames(p.video, p.framesDir, sourceFrameSize(meta), meta.fps);
   if (srcFrameCount === 0) throw new Error(`no frames could be extracted from ${p.video}`);
   await buildNarrationTrack({
     manifest,
@@ -109,6 +135,9 @@ export async function runRender(
     zoomPlan,
     events,
     framesDir: p.framesDir,
+    ...renderScales(meta),
+    source: renderSource(meta),
+    dom: await loadRenderDom(root, meta),
   };
   await writeJson(p.renderJob, job);
 
@@ -131,6 +160,7 @@ export async function runRender(
     for (const line of lines) {
       const f = parseRenderProgress(line);
       if (f !== null) report?.(f, 'rendering frames');
+      else if (line.startsWith('SOURCE ') || line.startsWith('DOM ')) log?.(line);
     }
   });
   const onAbort = () => child.kill('SIGTERM');
@@ -148,5 +178,7 @@ export async function runRender(
   if (code !== 0) {
     throw new Error(`render failed (exit ${code}): ${stderr.trim().split('\n').slice(-6).join(' | ')}`);
   }
+  // the extracted frames are large (twice the view in each direction); a re-render extracts them again
+  await rm(p.framesDir, { recursive: true, force: true });
   return p.final;
 }

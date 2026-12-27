@@ -1,9 +1,11 @@
 import { app, BrowserWindow, ipcMain } from 'electron';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { readFileSync, renameSync, rmSync } from 'node:fs';
+import { appendFileSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { RenderJob } from '../core/compositor';
+import { DomFrameService, type DomFrameRequest, type ReplayBackend } from './domFrames';
+import { ElectronReplayBackend } from './electronReplay';
 
 const arg = (name: string): string => {
   const i = process.argv.indexOf(name);
@@ -29,6 +31,34 @@ let ffmpegStderr = '';
 let framesPushed = 0;
 const totalFrameCount = Math.ceil((job.totalOutMs * job.fps) / 1000);
 let exited: Promise<number>;
+
+/** Replays the recorded pages for zoomed shots; null when the project has no DOM recording. */
+// AI_EDITOR_DOM_LOG: a test hook that also appends these lines to a file (an app run's stderr is not visible to the test)
+const emit = (line: string) => {
+  process.stderr.write(`${line}\n`);
+  if (process.env.AI_EDITOR_DOM_LOG) appendFileSync(process.env.AI_EDITOR_DOM_LOG, `${line}\n`);
+};
+const note = (line: string) => emit(`DOM ${line}`);
+class FailingBackend implements ReplayBackend {
+  async capture(): Promise<Buffer> {
+    throw new Error('replay disabled for this run');
+  }
+  async close() {}
+}
+const replayBackend: ReplayBackend | null = job.dom
+  ? // a test hook: every replay fails, so the render must still finish from the recorded video
+    process.env.AI_EDITOR_DOM_FAIL
+    ? new FailingBackend()
+    : new ElectronReplayBackend(job.dom, job.viewport, __dirname, note)
+  : null;
+const domService: DomFrameService | null = replayBackend ? new DomFrameService(replayBackend, { log: note }) : null;
+const closeDom = async () => {
+  if (domService) {
+    const windows = replayBackend instanceof ElectronReplayBackend ? replayBackend.windowCount : 0;
+    note(`served=${domService.stats.served} fellBack=${domService.stats.fellBack} windows=${windows}`);
+    await domService.close().catch(() => {});
+  }
+};
 
 function startFfmpeg() {
   ffmpeg = spawn(
@@ -57,6 +87,7 @@ function startFfmpeg() {
 
 function fail(message: string, code = 1): never {
   if (watchdog) clearTimeout(watchdog);
+  void closeDom();
   ffmpeg?.kill('SIGKILL');
   rmSync(partialFile, { force: true });
   process.stderr.write(`${message}\n${ffmpegStderr.split('\n').slice(-6).join('\n')}\n`);
@@ -89,8 +120,16 @@ app.whenReady().then(() => {
       if (stopped) fail('ffmpeg stopped while frames were still being sent');
     }
   });
+  ipcMain.handle('dom:preflight', async (_e, plan: [string, number[]][], probe: { view: DomFrameRequest['view']; outW: number; outH: number }) => {
+    if (!domService) return [];
+    const usable = await domService.preflight(new Map(plan), probe);
+    for (const [id] of plan) emit(`SOURCE ${id} ${usable.has(id) ? 'dom' : 'pixel'}`);
+    return [...usable];
+  });
+  ipcMain.handle('dom:frame', async (_e, req: DomFrameRequest) => (domService ? await domService.frame(req) : null));
   ipcMain.handle('done', async () => {
     ffmpeg.stdin!.end();
+    await closeDom();
     const code = await exited;
     if (code !== 0) fail(`ffmpeg exited with code ${code}`, code);
     if (watchdog) clearTimeout(watchdog);

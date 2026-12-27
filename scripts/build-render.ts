@@ -11,7 +11,11 @@ export async function buildRender(root: string): Promise<string> {
   await build({ entryPoints: [join(src, 'main.ts')], bundle: true, platform: 'node', format: 'cjs', external: ['electron'], outfile: join(out, 'main.cjs'), logLevel: 'warning' });
   await build({ entryPoints: [join(src, 'preload.ts')], bundle: true, platform: 'node', format: 'cjs', external: ['electron'], outfile: join(out, 'preload.cjs'), logLevel: 'warning' });
   await build({ entryPoints: [join(src, 'page.ts')], bundle: true, platform: 'browser', format: 'iife', outfile: join(out, 'page.js'), logLevel: 'warning' });
+  await build({ entryPoints: [join(src, 'replayPage.ts')], bundle: true, platform: 'browser', format: 'iife', outfile: join(out, 'replay.js'), logLevel: 'warning' });
+  await build({ entryPoints: [join(src, 'replay-harness.ts')], bundle: true, platform: 'node', format: 'cjs', external: ['electron'], outfile: join(out, 'replay-harness.cjs'), logLevel: 'warning' });
   await copyFile(join(src, 'page.html'), join(out, 'page.html'));
+  await copyFile(join(src, 'replay.html'), join(out, 'replay.html'));
+  await copyFile(join(root, 'node_modules', 'rrweb', 'dist', 'style.css'), join(out, 'replay.css'));
   return out;
 }
 

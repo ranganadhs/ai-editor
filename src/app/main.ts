@@ -1,4 +1,5 @@
 import { app, BaseWindow, dialog, ipcMain, shell, systemPreferences, WebContentsView } from 'electron';
+import { readFileSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ensureMicAccess } from '../recorder/audio';
@@ -14,6 +15,7 @@ import { buildHandlers } from './handlers';
 import { withBrewPath } from './path';
 import { createService } from './service';
 import { fakeStageFns } from './service/fakeStages';
+import { DomRecorder } from '../recorder/dom/domRecorder';
 import { RecordController } from './service/record';
 
 process.env.PATH = withBrewPath(process.env.PATH);
@@ -68,6 +70,7 @@ app.whenReady().then(async () => {
         frames: session,
         events: session,
         nav: session,
+        dom: new DomRecorder(session.cdp, { pageScript: readFileSync(join(recorderDir, 'dom-page.js'), 'utf8') }),
         audio: fakeAudio
           ? new ToneAudio()
           : new ElectronAudioSource({ preloadPath: join(recorderDir, 'audio-preload.cjs'), htmlPath: join(recorderDir, 'audio.html') }),

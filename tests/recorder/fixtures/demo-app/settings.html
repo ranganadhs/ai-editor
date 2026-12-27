@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Settings · Acme Campus</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="css/app.css"></head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand"><img src="img/logo.png" alt="Acme"> Acme Campus</div>
+    <nav>
+      <a href="dashboard.html">▦ Dashboard</a>
+      <a href="students.html">☺ Students</a>
+      <a href="analytics.html">▥ Analytics</a>
+      <a href="settings.html">⚙ Settings</a>
+      <a href="help.html">? Help</a>
+    </nav>
+  </aside>
+  <div class="main">
+    <header class="top">
+      <input id="global-search" placeholder="Search students, classes, fees…" aria-label="Search">
+      <span class="grow"></span>
+      <button class="iconbtn" id="bell" aria-label="Notifications">🔔<span class="badge">3</span></button>
+      <img class="avatar" src="img/avatar.svg" srcset="img/avatar.svg 1x, img/avatar-2x.svg 2x" alt="">
+      <span id="who" class="hint"></span>
+      <button class="btn" id="signout">Sign out</button>
+    </header>
+    <div class="menu" id="notes">
+      <div class="item"><b>Fee receipt generated</b><div class="hint">Priya Sharma · 5 min ago</div></div>
+      <div class="item"><b>Leave request</b><div class="hint">Meera Nair · 1 h ago</div></div>
+      <div class="item"><b>Backup completed</b><div class="hint">Last night</div></div>
+    </div>
+    <main class="content">
+      <h1 class="page-title">Settings</h1>
+      <p class="sub">Your account <x-badge>Admin</x-badge></p>
+      <div class="card">
+        <div class="tabs"><button class="tab active" id="tab-profile" data-panel="p-profile">Profile</button><button class="tab" id="tab-notifications" data-panel="p-notes">Notifications</button><button class="tab" id="tab-security" data-panel="p-sec">Security</button></div>
+        <div class="panel active" id="p-profile">
+          <label for="p-name">Display name</label><input id="p-name" value="Priya Sharma">
+          <label for="p-phone">Phone</label><input id="p-phone" value="+91 98765 43210">
+          <p class="hint">Need a hand? <span class="tip" data-tip="Visible to administrators only">Why is this private?</span></p>
+        </div>
+        <div class="panel" id="p-notes">
+          <div class="switch"><span>Email me weekly summaries</span><button class="toggle" id="toggle-email" role="switch" aria-checked="false"></button></div>
+          <div class="switch"><span>Push notifications</span><button class="toggle" id="toggle-push" role="switch" aria-checked="true"></button></div>
+        </div>
+        <div class="panel" id="p-sec">
+          <button class="acc-head" id="acc-1">How do I change my password? <span>＋</span></button><div class="acc-body">Open the Security tab and choose "Change password".</div>
+          <button class="acc-head" id="acc-2">Where are active sessions listed? <span>＋</span></button><div class="acc-body">Under Security → Sessions.</div>
+        </div>
+        <div style="margin-top:18px"><button class="btn primary" id="save-settings">Save changes</button></div>
+      </div>
+    </main>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script src="js/app.js"></script>
+<script src="js/settings.js"></script>
+</body></html>

@@ -42,6 +42,7 @@ export async function getPreview(root: string): Promise<Preview> {
     }
   }
 
+  const outScale = meta.settings?.quality === 'high' ? 2 : 1;
   const sizeBytes = await stat(p.final).then((s) => s.size, () => null);
   return {
     durationMs: timeMap.totalOutMs,
@@ -50,7 +51,7 @@ export async function getPreview(root: string): Promise<Preview> {
     crossfades: zoomPlan.crossfades,
     zoomStrength: meta.settings?.zoomStrength ?? 'balanced',
     sizeBytes,
-    resolution: { width: meta.viewport.width, height: meta.viewport.height },
+    resolution: { width: meta.viewport.width * outScale, height: meta.viewport.height * outScale },
     fps: meta.fps,
   };
 }

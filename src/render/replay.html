@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8">
+<link rel="stylesheet" href="replay.css">
+<style>
+  html, body { margin: 0; background: #fff; overflow: hidden; }
+  #root { position: absolute; left: 0; top: 0; }
+  /* rrweb draws its own cursor and a border around the page: the render adds its own cursor and frame */
+  .replayer-mouse, .replayer-mouse-tail { display: none !important; }
+  .replayer-wrapper iframe { border: 0 !important; }
+</style>
+<div id="root"></div>
+<script src="replay.js"></script>

@@ -2,6 +2,8 @@
 export const RECORDER_DEFAULTS = {
   viewport: { width: 1920, height: 1080 },
   fps: 30,
+  /** Device pixels per CSS pixel in the recorded video. Clicks and boxes stay in CSS pixels; zoomed shots stay sharper. */
+  captureScale: 2,
   /** spike: ~43 KB/frame at 90, ~33 KB at 70; 85 is visually clean for UI */
   jpegQuality: 85,
   /** spike: scrolling gives ~54 fps; every 2nd frame (~27 fps of changes) halves disk use, assembler resamples to 30 fps */

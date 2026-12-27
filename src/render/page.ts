@@ -1,10 +1,13 @@
-import { frameState, frameUrl, totalFrames, type FrameState, type RenderJob } from '../core/compositor';
+import { frameState, frameUrl, outputSize, srcMsAt, totalFrames, type FrameState, type RenderJob } from '../core/compositor';
+import { chooseSource, planDomUse, sessionAt, viewRect } from '../core/domSelect';
 
 declare global {
   interface Window {
     renderApi: {
       getJob(): Promise<RenderJob>;
       pushFrame(bytes: ArrayBuffer): Promise<void>;
+      domPreflight(plan: [string, number[]][], probe: { view: { x: number; y: number; w: number; h: number }; outW: number; outH: number }): Promise<string[]>;
+      domFrame(req: { session: string; srcMs: number; view: { x: number; y: number; w: number; h: number }; outW: number; outH: number }): Promise<Uint8Array | null>;
       done(): Promise<void>;
       fail(message: string): Promise<void>;
     };
@@ -46,20 +49,8 @@ function drawCursor(ctx: CanvasRenderingContext2D, x: number, y: number) {
   ctx.restore();
 }
 
-async function draw(ctx: CanvasRenderingContext2D, job: RenderJob, s: FrameState) {
-  const { width: W, height: H } = job.viewport;
-  ctx.fillStyle = '#000';
-  ctx.fillRect(0, 0, W, H);
-  ctx.save();
-  ctx.translate(W / 2, H / 2);
-  ctx.scale(s.scale, s.scale);
-  ctx.translate(-s.cx, -s.cy);
-  ctx.drawImage(await loadFrame(job, s.srcFrame), 0, 0, W, H);
-  if (s.fade) {
-    ctx.globalAlpha = s.fade.alpha;
-    ctx.drawImage(await loadFrame(job, s.fade.fromSrcFrame), 0, 0, W, H);
-    ctx.globalAlpha = 1;
-  }
+/** Ripples and the cursor, in CSS pixels under the camera. */
+function drawOverlays(ctx: CanvasRenderingContext2D, s: FrameState) {
   for (const r of s.ripples) {
     ctx.beginPath();
     ctx.arc(r.x, r.y, 10 + 30 * r.progress, 0, Math.PI * 2);
@@ -68,18 +59,75 @@ async function draw(ctx: CanvasRenderingContext2D, job: RenderJob, s: FrameState
     ctx.stroke();
   }
   if (s.cursor) drawCursor(ctx, s.cursor.x, s.cursor.y);
+}
+
+function underCamera(ctx: CanvasRenderingContext2D, job: RenderJob, s: FrameState, fn: () => void) {
+  const { width: W, height: H } = job.viewport;
+  ctx.save();
+  ctx.scale(job.outScale, job.outScale); // all drawing is in CSS pixels
+  ctx.translate(W / 2, H / 2);
+  ctx.scale(s.scale, s.scale);
+  ctx.translate(-s.cx, -s.cy);
+  fn();
   ctx.restore();
+}
+
+async function draw(ctx: CanvasRenderingContext2D, job: RenderJob, s: FrameState, dom: Uint8Array | null) {
+  const { width: W, height: H } = job.viewport;
+  if (dom) {
+    // the replayed page already shows exactly the camera's region at output size
+    const bitmap = await createImageBitmap(new Blob([dom as BlobPart], { type: 'image/jpeg' }));
+    const size = outputSize(job);
+    ctx.drawImage(bitmap, 0, 0, size.width, size.height);
+    bitmap.close();
+    underCamera(ctx, job, s, () => drawOverlays(ctx, s));
+    return;
+  }
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, W * job.outScale, H * job.outScale);
+  const frame = await loadFrame(job, s.srcFrame);
+  const fadeFrame = s.fade ? await loadFrame(job, s.fade.fromSrcFrame) : null;
+  underCamera(ctx, job, s, () => {
+    ctx.drawImage(frame, 0, 0, W, H);
+    if (s.fade && fadeFrame) {
+      ctx.globalAlpha = s.fade.alpha;
+      ctx.drawImage(fadeFrame, 0, 0, W, H);
+      ctx.globalAlpha = 1;
+    }
+    drawOverlays(ctx, s);
+  });
 }
 
 async function main() {
   const job = await window.renderApi.getJob();
   const canvas = document.getElementById('c') as HTMLCanvasElement;
-  canvas.width = job.viewport.width;
-  canvas.height = job.viewport.height;
+  const size = outputSize(job);
+  canvas.width = size.width;
+  canvas.height = size.height;
   const ctx = canvas.getContext('2d')!;
   const n = totalFrames(job);
+
+  // zoomed shots of pages that can be replayed come from the replayed page; check those pages first
+  let usable = new Set<string>();
+  const plan = planDomUse(job);
+  if (plan.size) {
+    const probe = { view: { x: 0, y: 0, w: job.viewport.width, h: job.viewport.height }, outW: size.width, outH: size.height };
+    usable = new Set(await window.renderApi.domPreflight([...plan.entries()], probe));
+  }
+
   for (let i = 0; i < n; i++) {
-    await draw(ctx, job, frameState(job, i));
+    const state = frameState(job, i);
+    let dom: Uint8Array | null = null;
+    const srcMs = srcMsAt(job, i);
+    const session = job.dom && usable.size ? sessionAt(job.dom.sessions, srcMs) : null;
+    if (session && usable.has(session.id) && !state.fade) {
+      const source = chooseSource({ zoomScale: state.scale, outScale: job.outScale, captureScale: job.srcScale, replayable: true, setting: job.source });
+      if (source === 'dom') {
+        const view = viewRect({ scale: state.scale, cx: state.cx, cy: state.cy }, job.viewport);
+        dom = await window.renderApi.domFrame({ session: session.id, srcMs, view, outW: size.width, outH: size.height });
+      }
+    }
+    await draw(ctx, job, state, dom);
     const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/jpeg', 0.92));
     if (!blob) throw new Error(`could not encode frame ${i}`);
     await window.renderApi.pushFrame(await blob.arrayBuffer());

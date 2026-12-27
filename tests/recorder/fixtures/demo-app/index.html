@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Sign in · Acme Campus</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="css/app.css"></head>
+<body>
+<div class="login">
+  <section class="hero">
+    <img src="img/logo.png" alt="Acme" width="56" height="56" style="border-radius:14px">
+    <h2>Acme Campus</h2>
+    <p>Admissions, attendance, fees and exams in one place.</p>
+  </section>
+  <section class="form">
+    <form id="login" novalidate>
+      <h1 style="margin:0 0 4px">Welcome back</h1>
+      <p class="hint" style="margin:0 0 12px">Sign in to your account to continue.</p>
+      <label for="email">Email</label>
+      <input id="email" type="email" placeholder="you@school.edu" autocomplete="off">
+      <div class="err" id="email-err"></div>
+      <label for="password">Password</label>
+      <div style="display:flex;gap:8px"><input id="password" type="password" placeholder="At least 8 characters" autocomplete="off"><button type="button" class="btn" id="toggle-password">Show</button></div>
+      <div class="err" id="password-err"></div>
+      <div style="display:flex;align-items:center;gap:8px;margin:6px 0 16px"><input id="remember" type="checkbox" style="width:auto"><label for="remember" style="margin:0;font-weight:500">Remember me</label></div>
+      <button class="btn primary" id="signin" type="submit" style="width:100%">Sign in</button>
+      <p class="hint" style="text-align:center;margin-top:14px">Forgot your password? <a href="#" style="color:#4f46e5">Reset it</a></p>
+    </form>
+  </section>
+</div>
+<script src="js/login.js"></script>
+</body></html>

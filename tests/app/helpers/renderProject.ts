@@ -28,9 +28,9 @@ export async function renderReadyProject() {
 }
 
 /** Starts an Electron binary in `--smoke-pipeline` mode and returns its SMOKE line. */
-export async function runPipelineInApp(binary: string, args: string[], root: string, env: Record<string, string>) {
+export async function runPipelineInApp(binary: string, args: string[], root: string, env: Record<string, string>, from = 'retime') {
   const { stdout, stderr, code } = await new Promise<{ stdout: string; stderr: string; code: number }>((res) => {
-    const child = spawn(binary, [...args, '--smoke-pipeline', root, '--from', 'retime'], { env: { ...env, AI_EDITOR_PROJECTS: tmpdir(), AI_EDITOR_FAKE_AUDIO: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(binary, [...args, '--smoke-pipeline', root, '--from', from], { env: { ...env, AI_EDITOR_PROJECTS: tmpdir(), AI_EDITOR_FAKE_AUDIO: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
     let so = '';
     let se = '';
     child.stdout.on('data', (d) => (so += d));

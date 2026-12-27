@@ -8,13 +8,14 @@ import { STAGE_NAMES, type StageName } from './project/types';
 import { approveScript } from './stages/rewrite';
 import { recoverProject } from './recorder/recorder';
 import { listProjects } from './projects/index';
+import { parseRenderFlags, setProjectSettings } from './projects/settings';
 import { formatTranscriptReview } from './review/format';
 import { getTranscriptReview } from './review/readModels';
 import { fixWord } from './review/transcript';
 
 const USAGE = `usage:
   ai-editor doctor
-  ai-editor process <project> [--from <stage>] [--auto]
+  ai-editor process <project> [--from <stage>] [--auto] [--source auto|pixel] [--quality standard|high]
   ai-editor approve <project>
   ai-editor transcript <project>            show what was heard and which words are in doubt
   ai-editor fix <project> <wrong> <right>   correct a word everywhere in the transcript
@@ -34,7 +35,7 @@ async function main(argv: string[]): Promise<number> {
       const { values, positionals } = parseArgs({
         args: rest,
         allowPositionals: true,
-        options: { from: { type: 'string' }, auto: { type: 'boolean' } },
+        options: { from: { type: 'string' }, auto: { type: 'boolean' }, source: { type: 'string' }, quality: { type: 'string' } },
       });
       const root = positionals[0];
       if (!root) return (console.error(USAGE), 2);
@@ -42,6 +43,9 @@ async function main(argv: string[]): Promise<number> {
         console.error(`unknown stage '${values.from}'. stages: ${STAGE_NAMES.join(', ')}`);
         return 2;
       }
+      const flags = parseRenderFlags(values);
+      if (!flags.ok) return (console.error(flags.message), 2);
+      if (Object.keys(flags.patch).length) await setProjectSettings(root, flags.patch);
       const result = await runPipeline(
         root,
         { from: values.from as StageName | undefined, auto: values.auto },
