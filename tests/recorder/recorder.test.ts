@@ -70,6 +70,7 @@ const click = (epochMs: number): RawPageEvent => ({
 class FakeDom implements DomCapture {
   log: string[] = [];
   failStart = false;
+  failStop = false;
   summary: DomSummary = { sessions: [], eventCount: 0, replayable: false };
   /** Called while recording is running, to let a test write files into raw/dom as the real capture would. */
   onStart: ((ctx: { dir: string }) => Promise<void>) | null = null;
@@ -80,6 +81,7 @@ class FakeDom implements DomCapture {
   }
   async stop() {
     this.log.push('dom.stop');
+    if (this.failStop) throw new Error('dom stop failed');
     return this.summary;
   }
 }
@@ -158,13 +160,14 @@ describe('Recorder (no media)', () => {
     expect(dom.log).toEqual(['dom.start', 'dom.stop']);
   });
 
-  it('a failing DOM capture start aborts cleanly like any other source', async () => {
+  it('a failing DOM capture start does not stop the recording: it carries on with the screen recording only', async () => {
     const dom = new FakeDom();
     dom.failStart = true;
     const r = await rig({ dom });
-    await expect(r.recorder.start({ name: 'Dom' })).rejects.toThrow('dom failed');
-    expect(r.recorder.status.running).toBe(false);
-    await expect(r.recorder.start({ name: 'Dom again' })).rejects.toThrow('dom failed');
+    await expect(r.recorder.start({ name: 'Dom' })).resolves.toBeDefined();
+    expect(r.recorder.status.running).toBe(true);
+    await r.recorder.abort();
+    expect(dom.log).toEqual(['dom.start', 'dom.stop']); // and the half-started capture is cleaned up
   });
 
   it('recoverProject on a folder with no frames names the folder', async () => {
@@ -223,6 +226,34 @@ describe.skipIf(!process.env.RUN_INTEGRATION)('Recorder (integration, real ffmpe
     const { meta, root } = await r.recorder.stop();
     expect(meta).toMatchObject({ domRecording: true, viewport: { width: 640, height: 360, dpr: 2 } });
     expect(await probe(join(root, 'raw', 'video.mp4'))).toMatchObject({ width: 1280, height: 720 });
+  }, 60_000);
+
+  it('a DOM capture that failed to start leaves a warning and no domRecording field, and the video is still made', async () => {
+    const dom = new FakeDom();
+    dom.failStart = true;
+    const r = await rig({ dom });
+    await r.recorder.start({ name: 'Dom start fails' });
+    r.frames.emit(START + 100, jpegs[0]);
+    r.audio.emit(webm);
+    r.setNow(START + 1500);
+    const result = await r.recorder.stop();
+    expect(result.warnings.join(' ')).toMatch(/page itself could not be recorded/i);
+    expect(result.meta.domRecording).toBeUndefined();
+    expect((await probe(join(result.root, 'raw', 'video.mp4'))).videoCodec).toBe('h264');
+  }, 60_000);
+
+  it('a DOM capture that fails when stopping still lets the video be made, with a warning', async () => {
+    const dom = new FakeDom();
+    dom.failStop = true;
+    const r = await rig({ dom });
+    await r.recorder.start({ name: 'Dom stop fails' });
+    r.frames.emit(START + 100, jpegs[0]);
+    r.audio.emit(webm);
+    r.setNow(START + 1500);
+    const result = await r.recorder.stop();
+    expect(result.warnings.join(' ')).toMatch(/page itself could not be recorded/i);
+    expect(result.meta.domRecording).toBeUndefined();
+    expect((await probe(join(result.root, 'raw', 'video.mp4'))).videoCodec).toBe('h264');
   }, 60_000);
 
   it('domRecording is false when the DOM capture produced no events', async () => {

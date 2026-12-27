@@ -58,6 +58,8 @@ export class DomRecorder implements DomCapture {
   private running = false;
   private assets: AssetStore | null = null;
   private scriptId: string | null = null;
+  /** Events could not be written: the saved page is incomplete, so no session can be trusted. */
+  private writeFailed = false;
 
   constructor(
     private readonly cdp: Cdp,
@@ -73,6 +75,7 @@ export class DomRecorder implements DomCapture {
     this.buffer = [];
     this.eventCount = 0;
     this.scriptId = null;
+    this.writeFailed = false;
     await mkdir(this.dir, { recursive: true });
     await writeFile(join(this.dir, 'events.jsonl'), '');
     this.running = true;
@@ -143,14 +146,19 @@ export class DomRecorder implements DomCapture {
   private flush(): Promise<void> {
     const lines = this.buffer.splice(0);
     this.chain = this.chain.then(async () => {
-      if (lines.length) await appendFile(join(this.dir, 'events.jsonl'), lines.join('\n') + '\n');
+      if (!lines.length) return;
+      try {
+        await appendFile(join(this.dir, 'events.jsonl'), lines.join('\n') + '\n');
+      } catch {
+        this.writeFailed = true; // never let a disk problem here reach the recording itself
+      }
     });
     return this.chain;
   }
 
   private finish(missing: MissingAsset[]): DomSession[] {
     return this.order.map((s) => {
-      const blockers = [...s.blockers, ...(s.error ? ['rrweb-error'] : []), ...(s.hasSnapshot ? [] : ['no-snapshot'])].sort();
+      const blockers = [...s.blockers, ...(s.error ? ['rrweb-error'] : []), ...(s.hasSnapshot ? [] : ['no-snapshot']), ...(this.writeFailed ? ['write-failed'] : [])].sort();
       const mine = missing.filter((m) => m.session === s.id);
       const { replayable, reasons } = sessionReplayable(blockers, [...s.visibleImageUrls], mine);
       return { id: s.id, url: s.url, startMs: s.startMs, endMs: s.endMs, replayable, reasons };

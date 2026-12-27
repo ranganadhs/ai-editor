@@ -57,6 +57,9 @@ interface Active {
   counts: { clicks: number; typing: number; pages: number };
   recent: { t: number; text: string }[];
   dom: DomSummary | null;
+  /** True while the DOM capture is running; a capture that failed never blocks the recording. */
+  domOn: boolean;
+  warnings: string[];
 }
 
 async function readFrames(rawDir: string): Promise<FrameRef[]> {
@@ -72,6 +75,8 @@ async function readFrames(rawDir: string): Promise<FrameRef[]> {
     .map((l) => JSON.parse(l) as FrameRef);
 }
 
+const DOM_WARNING =
+  'The page itself could not be recorded, so zoomed shots will use the screen recording. The clip is otherwise unaffected.';
 const NO_AUDIO_WARNING =
   'No microphone audio was captured, so there is nothing to turn into narration. Check your microphone and record again.';
 
@@ -79,11 +84,11 @@ type Finished = { root: string; meta: ProjectMeta; warnings: string[] };
 
 async function finishProject(
   root: string,
-  opts: { endMs?: number; session: SessionFile; keepRawFrames?: boolean; dom?: DomSummary | null },
+  opts: { endMs?: number; session: SessionFile; keepRawFrames?: boolean; dom?: DomSummary | null; warnings?: string[] },
 ): Promise<Finished> {
   const rawDir = join(root, 'raw');
   const { session } = opts;
-  const warnings: string[] = [];
+  const warnings: string[] = [...(opts.warnings ?? [])];
   const frames = await readFrames(rawDir);
 
   // the microphone goes first: when recovering, its length decides how long the video must be
@@ -180,6 +185,8 @@ export class Recorder {
       counts: { clicks: 0, typing: 0, pages: 0 },
       recent: [],
       dom: null,
+      domOn: false,
+      warnings: [],
     };
     this.active = a;
 
@@ -206,7 +213,16 @@ export class Recorder {
       });
 
       // before the frames: the page script must be in place before the first page loads
-      await this.deps.dom?.start({ dir: join(rawDir, 'dom'), clock });
+      if (this.deps.dom) {
+        try {
+          await this.deps.dom.start({ dir: join(rawDir, 'dom'), clock });
+          a.domOn = true;
+        } catch {
+          // the recording matters more than the page recording: carry on with the screen only, and clean up what half-started
+          await this.deps.dom.stop().catch(() => {});
+          a.warnings.push(DOM_WARNING);
+        }
+      }
       const { startEpochMs: micStart } = await this.deps.audio.start();
       session.micStartEpochMs = micStart;
       await writeFile(join(rawDir, 'session.json'), JSON.stringify(session, null, 2));
@@ -230,7 +246,14 @@ export class Recorder {
     };
     await this.deps.frames.stop().catch(() => {});
     await this.deps.audio.stop().catch(() => {});
-    if (this.deps.dom) await step(async () => void (a.dom = await this.deps.dom!.stop()));
+    if (this.deps.dom && a.domOn) {
+      try {
+        a.dom = await this.deps.dom.stop();
+      } catch {
+        a.dom = null;
+        a.warnings.push(DOM_WARNING);
+      }
+    }
     await step(() => a.eventLog.close());
     await step(() => a.frameRecorder.close());
     await step(() => a.micChain);
@@ -244,7 +267,7 @@ export class Recorder {
     const problem = await this.closeSources(a);
     this.active = null; // whatever went wrong, the recorder is free again
     if (problem) throw problem;
-    const finished = await finishProject(a.root, { endMs, session: a.session, keepRawFrames: this.cfg.keepRawFrames, dom: a.dom });
+    const finished = await finishProject(a.root, { endMs, session: a.session, keepRawFrames: this.cfg.keepRawFrames, dom: a.dom, warnings: a.warnings });
     if (a.dom && a.dom.eventCount > 0) {
       try {
         await attachNodesOnDisk(a.rawDir);

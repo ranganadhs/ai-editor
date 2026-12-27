@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { mkdtemp, readdir, readFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AssetStore, sessionReplayable } from '../../../src/recorder/dom/assets';
@@ -132,6 +132,19 @@ describe('AssetStore', () => {
     await load('http://site/logo.png', 'Image', 'A');
     await load('http://site/logo.png', 'Image', 'A');
     expect(Object.keys((await store.close()).index)).toHaveLength(1);
+  });
+});
+
+describe('AssetStore write failures', () => {
+  it('an asset that cannot be written becomes a missing asset instead of an error', async () => {
+    const blocked = join(dir, 'file-not-a-folder');
+    await writeFile(blocked, 'x');
+    const store = new AssetStore(cdp, join(blocked, 'assets'), caps, () => session);
+    await store.attach();
+    await load('http://site/logo.png', 'Image', 'PNG');
+    const { index, missing } = await store.close();
+    expect(index).toEqual({});
+    expect(missing).toMatchObject([{ url: 'http://site/logo.png', reason: 'write-failed' }]);
   });
 });
 

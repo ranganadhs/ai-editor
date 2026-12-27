@@ -113,12 +113,17 @@ export class AssetStore {
     if (this.total + body.length > this.caps.maxTotalBytes) return this.lose(t, 'total-cap');
     const mime = t.mime || 'application/octet-stream';
     const file = createHash('sha256').update(body).digest('hex') + (EXT[mime] ?? '');
-    await mkdir(this.dir, { recursive: true });
-    const path = join(this.dir, file);
-    const exists = await access(path).then(() => true, () => false);
-    if (!exists) {
-      await writeFile(path, body);
-      this.total += body.length;
+    try {
+      await mkdir(this.dir, { recursive: true });
+      const path = join(this.dir, file);
+      const exists = await access(path).then(() => true, () => false);
+      if (!exists) {
+        await writeFile(path, body);
+        this.total += body.length;
+      }
+    } catch {
+      // a full disk or a missing folder must cost the page its replay, never the recording
+      return this.lose(t, 'write-failed');
     }
     this.index[t.url] = { file, mime, status: t.status ?? 200 };
     for (const alias of t.aliases) this.index[alias] = this.index[t.url];

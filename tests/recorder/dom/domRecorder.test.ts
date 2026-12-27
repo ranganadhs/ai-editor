@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RecordingClock } from '../../../src/recorder/clock';
@@ -262,5 +262,18 @@ describe('DomRecorder', () => {
     const second = await rec.stop();
     expect(second.sessions.map((x) => x.id)).toEqual(['b']);
     expect(second.eventCount).toBe(1);
+  });
+
+  it('a failed write does not throw: every session is marked non-replayable instead', async () => {
+    const rec = make({ flushIntervalMs: 5 });
+    await rec.start({ dir, clock });
+    await rm(join(dir, 'events.jsonl'));
+    await mkdir(join(dir, 'events.jsonl')); // appending to a folder fails
+    cdp.page({ k: 'start', session: 'a', url: 'http://x/', epochMs: START });
+    cdp.page({ k: 'events', session: 'a', events: [ev(0, 2), ev(5)] });
+    const summary = await rec.stop();
+    expect(summary.sessions[0]).toMatchObject({ replayable: false });
+    expect(summary.sessions[0].reasons).toContain('write-failed');
+    expect(summary.replayable).toBe(false);
   });
 });
