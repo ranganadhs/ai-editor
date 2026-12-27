@@ -73,6 +73,25 @@ describe('frameState', () => {
     expect(frameState(on, 100).spotlight).toBeNull();
   });
 
+  it('shots that follow each other directly keep the spotlight lit at the join', () => {
+    const rect = { x: 0, y: 0, w: 10, h: 10 };
+    const zoomPlan: ZoomPlan = { keyframes: [], crossfades: [], shots: [{ t0: 1000, t1: 2000, rect }, { t0: 2000, t1: 3000, rect }] };
+    expect(frameState(job({ zoomPlan, spotlight: true }), 60).spotlight!.alpha).toBe(1);
+  });
+
+  it('the lit region glides from one shot to the next', () => {
+    const zoomPlan: ZoomPlan = {
+      keyframes: [],
+      crossfades: [],
+      shots: [{ t0: 1000, t1: 2000, rect: { x: 0, y: 0, w: 10, h: 10 } }, { t0: 2000, t1: 3000, rect: { x: 100, y: 0, w: 10, h: 10 } }],
+    };
+    const j = job({ zoomPlan, spotlight: true });
+    const mid = frameState(j, 62).spotlight!.rect.x; // 2067 ms: a quarter of the way
+    expect(mid).toBeGreaterThan(10);
+    expect(mid).toBeLessThan(60);
+    expect(frameState(j, 75).spotlight!.rect.x).toBe(100);
+  });
+
   it('crossfade alpha is 1 at the navigation frame, 0.5 halfway, and null after', () => {
     const zoomPlan: ZoomPlan = { keyframes: [], crossfades: [{ t: 2000, durationMs: 200 }] };
     const j = job({ zoomPlan });

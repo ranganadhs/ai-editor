@@ -47,13 +47,25 @@ export interface FrameState {
 export const RIPPLE_MS = 400;
 export const SPOTLIGHT_FADE_MS = 250;
 
+const lerp = (a: number, b: number, p: number) => a + (b - a) * p;
+
 function spotlightAt(job: RenderJob, t: number): FrameState['spotlight'] {
-  if (!job.spotlight || !job.zoomPlan.shots) return null;
+  const shots = job.zoomPlan.shots;
+  if (!job.spotlight || !shots) return null;
   let best: FrameState['spotlight'] = null;
-  for (const shot of job.zoomPlan.shots) {
+  for (const shot of shots) {
     if (t < shot.t0 || t >= shot.t1) continue;
-    const alpha = Math.min(1, (t - shot.t0) / SPOTLIGHT_FADE_MS, (shot.t1 - t) / SPOTLIGHT_FADE_MS);
-    if (!best || alpha > best.alpha) best = { rect: shot.rect, alpha };
+    // shots that follow each other directly keep the light on and glide the lit region across
+    const before = shots.find((o) => o !== shot && Math.abs(o.t1 - shot.t0) < 1);
+    const after = shots.some((o) => o !== shot && Math.abs(o.t0 - shot.t1) < 1);
+    const alpha = Math.min(1, before ? 1 : (t - shot.t0) / SPOTLIGHT_FADE_MS, after ? 1 : (shot.t1 - t) / SPOTLIGHT_FADE_MS);
+    let rect = shot.rect;
+    if (before) {
+      const p = clamp((t - shot.t0) / SPOTLIGHT_FADE_MS, 0, 1);
+      const a = before.rect;
+      rect = { x: lerp(a.x, rect.x, p), y: lerp(a.y, rect.y, p), w: lerp(a.w, rect.w, p), h: lerp(a.h, rect.h, p) };
+    }
+    if (!best || alpha > best.alpha) best = { rect, alpha };
   }
   return best;
 }
