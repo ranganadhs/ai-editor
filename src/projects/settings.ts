@@ -15,11 +15,13 @@ export async function setProjectSettings(root: string, patch: ProjectSettings, o
   if (patch.confidenceThreshold !== undefined) next.confidenceThreshold = patch.confidenceThreshold;
   if (patch.source !== undefined) next.source = patch.source;
   if (patch.quality !== undefined) next.quality = patch.quality;
+  if (patch.spotlight !== undefined) next.spotlight = patch.spotlight;
   const zoomChanged = patch.zoomStrength !== undefined && patch.zoomStrength !== (old.zoomStrength ?? 'balanced');
   const voiceChanged = patch.voice !== undefined && patch.voice !== old.voice;
   const renderChanged =
     (patch.source !== undefined && patch.source !== (old.source ?? 'auto')) ||
-    (patch.quality !== undefined && patch.quality !== (old.quality ?? 'standard'));
+    (patch.quality !== undefined && patch.quality !== (old.quality ?? 'standard')) ||
+    (patch.spotlight !== undefined && patch.spotlight !== (old.spotlight ?? false));
   meta.settings = next;
   await writeJson(p.meta, meta);
   if (voiceChanged) await invalidateFrom(root, 'voice', opts);
@@ -29,7 +31,7 @@ export async function setProjectSettings(root: string, patch: ProjectSettings, o
 }
 
 /** Checks the `--source` / `--quality` command-line values; a wrong value names the flag and what is allowed. */
-export function parseRenderFlags(v: { source?: string; quality?: string }): { ok: true; patch: ProjectSettings } | { ok: false; message: string } {
+export function parseRenderFlags(v: { source?: string; quality?: string; spotlight?: string }): { ok: true; patch: ProjectSettings } | { ok: false; message: string } {
   const patch: ProjectSettings = {};
   if (v.source !== undefined) {
     if (v.source !== 'auto' && v.source !== 'pixel') return { ok: false, message: `--source must be auto or pixel (got '${v.source}')` };
@@ -38,6 +40,10 @@ export function parseRenderFlags(v: { source?: string; quality?: string }): { ok
   if (v.quality !== undefined) {
     if (v.quality !== 'standard' && v.quality !== 'high') return { ok: false, message: `--quality must be standard or high (got '${v.quality}')` };
     patch.quality = v.quality;
+  }
+  if (v.spotlight !== undefined) {
+    if (v.spotlight !== 'on' && v.spotlight !== 'off') return { ok: false, message: `--spotlight must be on or off (got '${v.spotlight}')` };
+    patch.spotlight = v.spotlight === 'on';
   }
   return { ok: true, patch };
 }

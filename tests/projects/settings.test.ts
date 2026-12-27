@@ -122,6 +122,14 @@ describe('setProjectSettings', () => {
     }
   });
 
+  it('turning the spotlight on discards only the render', async () => {
+    const { root, p } = await project();
+    const meta = await setProjectSettings(root, { spotlight: true });
+    expect(meta.settings?.spotlight).toBe(true);
+    expect(await exists(p.final)).toBe(false);
+    expect(await exists(p.zoomPlan)).toBe(true);
+  });
+
   it('keeps the previous clip while re-rendering when keepFinal is set', async () => {
     const { root, p } = await project();
     await setProjectSettings(root, { quality: 'high' }, { keepFinal: true });
@@ -172,6 +180,11 @@ describe('parseRenderFlags', () => {
   it('accepts the documented values', () => {
     expect(parseRenderFlags({ source: 'pixel', quality: 'high' })).toEqual({ ok: true, patch: { source: 'pixel', quality: 'high' } });
     expect(parseRenderFlags({ source: 'auto', quality: 'standard' })).toEqual({ ok: true, patch: { source: 'auto', quality: 'standard' } });
+  });
+  it('reads --spotlight on|off', () => {
+    expect(parseRenderFlags({ spotlight: 'on' })).toEqual({ ok: true, patch: { spotlight: true } });
+    expect(parseRenderFlags({ spotlight: 'off' })).toEqual({ ok: true, patch: { spotlight: false } });
+    expect(parseRenderFlags({ spotlight: 'dim' })).toEqual({ ok: false, message: "--spotlight must be on or off (got 'dim')" });
   });
   it('names the flag and the allowed values when a value is wrong', () => {
     expect(parseRenderFlags({ quality: 'ultra' })).toEqual({ ok: false, message: "--quality must be standard or high (got 'ultra')" });

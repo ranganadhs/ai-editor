@@ -29,9 +29,13 @@ function loadFrame(job: RenderJob, index: number): Promise<HTMLImageElement> {
   return p;
 }
 
-function drawCursor(ctx: CanvasRenderingContext2D, x: number, y: number) {
+function drawCursor(ctx: CanvasRenderingContext2D, x: number, y: number, press: number) {
   ctx.save();
   ctx.translate(x, y);
+  ctx.scale(1.2 * press, 1.2 * press); // the tip stays on the point while the arrow presses in
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
+  ctx.shadowBlur = 4;
+  ctx.shadowOffsetY = 1.5;
   ctx.beginPath();
   ctx.moveTo(0, 0);
   ctx.lineTo(0, 18);
@@ -49,8 +53,22 @@ function drawCursor(ctx: CanvasRenderingContext2D, x: number, y: number) {
   ctx.restore();
 }
 
+/** Dims the whole page except the region the camera is looking at. */
+function drawSpotlight(ctx: CanvasRenderingContext2D, job: RenderJob, sp: NonNullable<FrameState['spotlight']>) {
+  const { width: W, height: H } = job.viewport;
+  const r = { x: sp.rect.x - 12, y: sp.rect.y - 12, w: sp.rect.w + 24, h: sp.rect.h + 24 };
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(-W, -H, 3 * W, 3 * H);
+  ctx.roundRect(r.x, r.y, r.w, r.h, 10);
+  ctx.fillStyle = `rgba(0, 0, 0, ${0.5 * sp.alpha})`;
+  ctx.fill('evenodd');
+  ctx.restore();
+}
+
 /** Ripples and the cursor, in CSS pixels under the camera. */
-function drawOverlays(ctx: CanvasRenderingContext2D, s: FrameState) {
+function drawOverlays(ctx: CanvasRenderingContext2D, job: RenderJob, s: FrameState) {
+  if (s.spotlight) drawSpotlight(ctx, job, s.spotlight);
   for (const r of s.ripples) {
     ctx.beginPath();
     ctx.arc(r.x, r.y, 10 + 30 * r.progress, 0, Math.PI * 2);
@@ -58,7 +76,7 @@ function drawOverlays(ctx: CanvasRenderingContext2D, s: FrameState) {
     ctx.lineWidth = 3;
     ctx.stroke();
   }
-  if (s.cursor) drawCursor(ctx, s.cursor.x, s.cursor.y);
+  if (s.cursor) drawCursor(ctx, s.cursor.x, s.cursor.y, s.press);
 }
 
 function underCamera(ctx: CanvasRenderingContext2D, job: RenderJob, s: FrameState, fn: () => void) {
@@ -80,7 +98,7 @@ async function draw(ctx: CanvasRenderingContext2D, job: RenderJob, s: FrameState
     const size = outputSize(job);
     ctx.drawImage(bitmap, 0, 0, size.width, size.height);
     bitmap.close();
-    underCamera(ctx, job, s, () => drawOverlays(ctx, s));
+    underCamera(ctx, job, s, () => drawOverlays(ctx, job, s));
     return;
   }
   ctx.fillStyle = '#000';
@@ -94,7 +112,7 @@ async function draw(ctx: CanvasRenderingContext2D, job: RenderJob, s: FrameState
       ctx.drawImage(fadeFrame, 0, 0, W, H);
       ctx.globalAlpha = 1;
     }
-    drawOverlays(ctx, s);
+    drawOverlays(ctx, job, s);
   });
 }
 

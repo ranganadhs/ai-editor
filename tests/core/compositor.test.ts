@@ -62,6 +62,17 @@ describe('frameState', () => {
     expect(frameState(j, 20).ripples).toEqual([]);
   });
 
+  it('the spotlight is off unless asked for, then fades in and out around a shot', () => {
+    const zoomPlan: ZoomPlan = { keyframes: [], crossfades: [], shots: [{ t0: 1000, t1: 3000, rect: { x: 10, y: 20, w: 100, h: 50 } }] };
+    expect(frameState(job({ zoomPlan }), 45).spotlight).toBeNull();
+    const on = job({ zoomPlan, spotlight: true });
+    expect(frameState(on, 20).spotlight).toBeNull();
+    expect(frameState(on, 33).spotlight!.alpha).toBeCloseTo(0.4, 1);
+    expect(frameState(on, 60).spotlight).toEqual({ rect: { x: 10, y: 20, w: 100, h: 50 }, alpha: 1 });
+    expect(frameState(on, 86).spotlight!.alpha).toBeLessThan(1);
+    expect(frameState(on, 100).spotlight).toBeNull();
+  });
+
   it('crossfade alpha is 1 at the navigation frame, 0.5 halfway, and null after', () => {
     const zoomPlan: ZoomPlan = { keyframes: [], crossfades: [{ t: 2000, durationMs: 200 }] };
     const j = job({ zoomPlan });

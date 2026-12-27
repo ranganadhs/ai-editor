@@ -1,5 +1,5 @@
 import type { DomSession } from '../project/dom';
-import type { RecEvent, TimeMap, ZoomPlan } from '../project/types';
+import type { Box, RecEvent, TimeMap, ZoomPlan } from '../project/types';
 import { cursorAtSmooth, pressAt } from './cursorpath';
 import { outToSrc } from './timemap';
 import { zoomAt } from './zoomplan';
@@ -19,6 +19,8 @@ export interface RenderJob {
   /** Pixels per CSS pixel in the recorded frames (the recording's dpr). */
   srcScale: number;
   source: 'auto' | 'pixel';
+  /** Dim everything but what the camera is looking at. */
+  spotlight?: boolean;
   /** The recorded pages, or null when the project has no DOM recording. */
   dom: { dir: string; sessions: DomSession[] } | null;
 }
@@ -38,9 +40,23 @@ export interface FrameState {
   press: number;
   ripples: { x: number; y: number; progress: number }[];
   fade: { fromSrcFrame: number; alpha: number } | null;
+  /** The lit region (CSS pixels) and how strongly the rest is dimmed, 0..1. */
+  spotlight: { rect: Box; alpha: number } | null;
 }
 
 export const RIPPLE_MS = 400;
+export const SPOTLIGHT_FADE_MS = 250;
+
+function spotlightAt(job: RenderJob, t: number): FrameState['spotlight'] {
+  if (!job.spotlight || !job.zoomPlan.shots) return null;
+  let best: FrameState['spotlight'] = null;
+  for (const shot of job.zoomPlan.shots) {
+    if (t < shot.t0 || t >= shot.t1) continue;
+    const alpha = Math.min(1, (t - shot.t0) / SPOTLIGHT_FADE_MS, (shot.t1 - t) / SPOTLIGHT_FADE_MS);
+    if (!best || alpha > best.alpha) best = { rect: shot.rect, alpha };
+  }
+  return best;
+}
 
 /** file:// URL of a source frame; each path segment is encoded so spaces, #, ? and % are safe. */
 export function frameUrl(framesDir: string, index: number): string {
@@ -94,5 +110,6 @@ export function frameState(job: RenderJob, outFrame: number): FrameState {
     press: pressAt(job.events, t),
     ripples,
     fade,
+    spotlight: spotlightAt(job, t),
   };
 }
