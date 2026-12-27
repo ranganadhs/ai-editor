@@ -92,6 +92,11 @@ describe('frameState', () => {
     expect(frameState(j, 75).spotlight!.rect.x).toBe(100);
   });
 
+  it('shots with no real element light nothing', () => {
+    const zoomPlan: ZoomPlan = { keyframes: [], crossfades: [], shots: [{ t0: 1000, t1: 3000, rect: null }] };
+    expect(frameState(job({ zoomPlan, spotlight: true }), 60).spotlight).toBeNull();
+  });
+
   it('crossfade alpha is 1 at the navigation frame, 0.5 halfway, and null after', () => {
     const zoomPlan: ZoomPlan = { keyframes: [], crossfades: [{ t: 2000, durationMs: 200 }] };
     const j = job({ zoomPlan });

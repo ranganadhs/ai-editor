@@ -23,7 +23,7 @@ describe('planShots', () => {
 
   it('a click without a box zooms to the fallback scale at the point', () => {
     const { shots } = planShots([click(5000, null, 800, 400)], vp, O);
-    expect(shots[0]).toMatchObject({ scale: 1.6, cx: 800, cy: 400 });
+    expect(shots[0]).toMatchObject({ scale: 1.6, cx: 800, cy: 400, rect: null });
   });
 
   it('a corner target stays inside the viewport and a large box floors at the minimum scale', () => {
@@ -68,7 +68,7 @@ describe('planShots', () => {
   it('a cursor resting 1 s makes a hover shot starting 300 ms in, ending when it moves on', () => {
     const { shots } = planShots([move(1000, 900, 500), move(1010, 902, 501), move(2200, 100, 100)], vp, O);
     expect(shots).toHaveLength(1);
-    expect(shots[0]).toMatchObject({ start: 1300, end: 2200, scale: 1.5, cx: 900, cy: 500 });
+    expect(shots[0]).toMatchObject({ start: 1300, end: 2200, scale: 1.5, cx: 900, cy: 500, rect: null });
   });
 
   it('a short pause, a final move, and a rest that ends in a click at the same spot make no hover shot', () => {

@@ -53,15 +53,20 @@ function drawCursor(ctx: CanvasRenderingContext2D, x: number, y: number, press: 
   ctx.restore();
 }
 
-/** Dims the whole page except the region the camera is looking at. */
+/** Softly dims the page except the element the camera is looking at: padded, rounded and feathered. */
 function drawSpotlight(ctx: CanvasRenderingContext2D, job: RenderJob, sp: NonNullable<FrameState['spotlight']>) {
   const { width: W, height: H } = job.viewport;
-  const r = { x: sp.rect.x - 12, y: sp.rect.y - 12, w: sp.rect.w + 24, h: sp.rect.h + 24 };
+  const pad = 14;
+  const w = Math.max(sp.rect.w + 2 * pad, 96);
+  const h = Math.max(sp.rect.h + 2 * pad, 48);
+  const x = sp.rect.x + sp.rect.w / 2 - w / 2;
+  const y = sp.rect.y + sp.rect.h / 2 - h / 2;
   ctx.save();
+  ctx.filter = 'blur(7px)';
   ctx.beginPath();
-  ctx.rect(-W, -H, 3 * W, 3 * H);
-  ctx.roundRect(r.x, r.y, r.w, r.h, 10);
-  ctx.fillStyle = `rgba(0, 0, 0, ${0.5 * sp.alpha})`;
+  ctx.rect(-2 * W, -2 * H, 5 * W, 5 * H);
+  ctx.roundRect(x, y, w, h, 14);
+  ctx.fillStyle = `rgba(8, 10, 20, ${0.38 * sp.alpha})`;
   ctx.fill('evenodd');
   ctx.restore();
 }

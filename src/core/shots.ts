@@ -20,8 +20,8 @@ export interface Shot {
   scale: number;
   cx: number;
   cy: number;
-  /** The region being looked at, for the spotlight. */
-  rect: Box;
+  /** The element being looked at, for the spotlight; null when there is no real element (a hover, a click with no box). */
+  rect: Box | null;
 }
 
 type Viewport = { width: number; height: number };
@@ -30,7 +30,6 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), h
 const REST_RADIUS = 14;
 const HOVER_DELAY_MS = 300;
 const HOVER_MAX_MS = 2500;
-const HOVER_RECT = { w: 360, h: 200 };
 
 function centred(vp: Viewport, scale: number, cx: number, cy: number) {
   const halfW = vp.width / (2 * scale);
@@ -46,23 +45,22 @@ interface Target extends Shot {
 function targetOf(ev: RecEvent, vp: Viewport, o: ShotOptions, sorted: RecEvent[]): Target | null {
   if (ev.type !== 'click' && ev.type !== 'type-start') return null;
   let scale: number;
-  let rect: Box;
+  let rect: Box | null;
+  let focus: { x: number; y: number; w: number; h: number };
   if (ev.box) {
     scale = clamp((o.boxWidthFraction * vp.width) / ev.box.w, o.minScale, o.maxScale);
     scale = Math.max(o.minScale, Math.min(scale, (0.5 * vp.height) / ev.box.h));
     rect = ev.box;
+    focus = ev.box;
   } else if (ev.type === 'click') {
     scale = o.fallbackScale;
-    rect = { x: ev.x - HOVER_RECT.w / 2, y: ev.y - HOVER_RECT.h / 2, ...HOVER_RECT };
+    rect = null;
+    focus = { x: ev.x, y: ev.y, w: 0, h: 0 };
   } else {
     return null;
   }
-  const c = centred(vp, scale, rect.x + rect.w / 2, rect.y + rect.h / 2);
+  const c = centred(vp, scale, focus.x + focus.w / 2, focus.y + focus.h / 2);
   const target: Target = { start: ev.t, end: ev.t, scale, ...c, rect };
-  if (ev.type === 'click' && !ev.box) {
-    target.cx = centred(vp, scale, ev.x, ev.y).cx;
-    target.cy = centred(vp, scale, ev.x, ev.y).cy;
-  }
   if (ev.type === 'type-start') {
     const end = sorted.find((e) => e.type === 'type-end' && e.t >= ev.t);
     if (end) target.until = end.t;
@@ -87,7 +85,7 @@ function hoverShots(sorted: RecEvent[], vp: Viewport, o: ShotOptions): Shot[] {
     const start = a.t + HOVER_DELAY_MS;
     const end = Math.min(next.t, start + HOVER_MAX_MS);
     const c = centred(vp, o.hoverScale, a.x, a.y);
-    out.push({ start, end, scale: o.hoverScale, ...c, rect: { x: a.x - HOVER_RECT.w / 2, y: a.y - HOVER_RECT.h / 2, ...HOVER_RECT } });
+    out.push({ start, end, scale: o.hoverScale, ...c, rect: null });
   }
   return out;
 }

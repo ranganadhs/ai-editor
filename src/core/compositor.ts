@@ -59,8 +59,9 @@ function spotlightAt(job: RenderJob, t: number): FrameState['spotlight'] {
     const before = shots.find((o) => o !== shot && Math.abs(o.t1 - shot.t0) < 1);
     const after = shots.some((o) => o !== shot && Math.abs(o.t0 - shot.t1) < 1);
     const alpha = Math.min(1, before ? 1 : (t - shot.t0) / SPOTLIGHT_FADE_MS, after ? 1 : (shot.t1 - t) / SPOTLIGHT_FADE_MS);
+    if (!shot.rect) continue; // nothing real to light: a hover, or a click with no element
     let rect = shot.rect;
-    if (before) {
+    if (before?.rect) {
       const p = clamp((t - shot.t0) / SPOTLIGHT_FADE_MS, 0, 1);
       const a = before.rect;
       rect = { x: lerp(a.x, rect.x, p), y: lerp(a.y, rect.y, p), w: lerp(a.w, rect.w, p), h: lerp(a.h, rect.h, p) };

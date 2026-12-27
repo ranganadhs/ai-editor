@@ -137,6 +137,6 @@ export const ZoomPlanSchema = z.object({
   /** `linear` plans hold one keyframe per frame (a solved camera path); older plans ease between sparse keyframes. */
   interp: z.enum(['eased', 'linear']).optional(),
   /** What the camera is looking at and when, in output time; the spotlight dims everything else. */
-  shots: z.array(z.object({ t0: z.number(), t1: z.number(), rect: BoxSchema })).optional(),
+  shots: z.array(z.object({ t0: z.number(), t1: z.number(), rect: BoxSchema.nullable() })).optional(),
 });
 export type ZoomPlan = z.infer<typeof ZoomPlanSchema>;
