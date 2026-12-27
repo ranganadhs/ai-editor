@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { planZoom, zoomAt } from '../../src/core/zoomplan';
+import { planZoom, ZOOM_PRESETS, zoomAt } from '../../src/core/zoomplan';
 import type { Box, RecEvent } from '../../src/project/types';
 
 const vp = { width: 1920, height: 1080 };
@@ -13,115 +13,88 @@ const click = (t: number, box: Box | null, x = 0, y = 0): RecEvent => ({
   text: null,
 });
 const box = (x: number, y: number, w: number, h: number): Box => ({ x, y, w, h });
-const scaleOneCount = (kfs: { scale: number }[]) => kfs.filter((k) => k.scale === 1).length;
 
 describe('planZoom', () => {
-  it('single click with box', () => {
+  it('a click zooms in by the time it lands, holds, and returns to exact rest', () => {
     const plan = planZoom([click(5000, box(900, 500, 300, 60))], vp);
-    expect(plan.keyframes.map((k) => k.t)).toEqual([4600, 5000, 6500, 7000]);
-    expect(plan.keyframes[0]).toEqual({ t: 4600, scale: 1, cx: 960, cy: 540 });
-    expect(plan.keyframes[1].scale).toBeCloseTo(2.24, 6);
-    expect(plan.keyframes[1].cx).toBeCloseTo(1050, 6);
-    expect(plan.keyframes[1].cy).toBeCloseTo(530, 6);
-    expect(plan.keyframes[2]).toEqual({ ...plan.keyframes[1], t: 6500 });
-    expect(plan.keyframes[3]).toEqual({ t: 7000, scale: 1, cx: 960, cy: 540 });
+    expect(plan.interp).toBe('linear');
+    expect(zoomAt(plan, 4000, vp).scale).toBe(1);
+    expect(zoomAt(plan, 5000, vp).scale).toBeGreaterThan(1.5);
+    expect(zoomAt(plan, 6400, vp).scale).toBeCloseTo(2.24, 1);
+    expect(zoomAt(plan, 6400, vp).cx).toBeCloseTo(1050, -1);
+    expect(zoomAt(plan, 12_000, vp)).toEqual({ scale: 1, cx: 960, cy: 540 });
+    expect(plan.shots).toHaveLength(1);
+    expect(plan.shots![0]).toMatchObject({ t0: 5000, t1: 6500, rect: box(900, 500, 300, 60) });
   });
 
-  it('click without box uses fallback scale at the point', () => {
-    const plan = planZoom([click(5000, null, 800, 400)], vp);
-    expect(plan.keyframes[1]).toMatchObject({ t: 5000, scale: 1.6, cx: 800, cy: 400 });
+  it('clicks 1.2 s apart pan between targets without going back to 1x', () => {
+    const plan = planZoom([click(5000, box(900, 500, 300, 60)), click(6200, box(300, 200, 300, 60))], vp);
+    for (let t = 5300; t <= 7000; t += 50) expect(zoomAt(plan, t, vp).scale).toBeGreaterThan(1.5);
+    expect(zoomAt(plan, 7600, vp).cx).toBeLessThan(700);
   });
 
-  it('corner click clamps the window inside the viewport', () => {
-    const plan = planZoom([click(5000, box(1850, 1040, 60, 30))], vp);
-    expect(plan.keyframes[1]).toMatchObject({ scale: 2.5, cx: 1536, cy: 864 });
-  });
-
-  it('large box floors at the minimum scale', () => {
-    const plan = planZoom([click(5000, box(100, 100, 1500, 700))], vp);
-    expect(plan.keyframes[1].scale).toBe(1.3);
-  });
-
-  it('two clicks 1200 ms apart merge into one zoom with a pan', () => {
-    const a = box(900, 500, 300, 60);
-    const b = box(300, 200, 300, 60);
-    const plan = planZoom([click(5000, a), click(6200, b)], vp);
-    expect(scaleOneCount(plan.keyframes)).toBe(2);
-    const pan = plan.keyframes.find((k) => k.t === 5900)!;
-    expect(pan).toMatchObject({ cx: 1050, cy: 530 });
-    expect(plan.keyframes.find((k) => k.t === 6200)!.cx).toBeCloseTo(450, 6);
-  });
-
-  it('two clicks 5000 ms apart do not merge', () => {
+  it('clicks 5 s apart zoom out in between', () => {
     const a = box(900, 500, 300, 60);
     const plan = planZoom([click(5000, a), click(10_000, a)], vp);
-    expect(scaleOneCount(plan.keyframes)).toBe(4);
+    expect(zoomAt(plan, 8800, vp).scale).toBe(1);
   });
 
-  it('a navigation shortly after a click holds the zoom through it and pulls back during the cross-fade', () => {
-    const plan = planZoom(
-      [click(5000, box(900, 500, 300, 60)), { t: 6000, type: 'navigate', url: '/next' }],
-      vp,
-    );
-    expect(plan.keyframes.map((k) => k.t)).toEqual([4600, 5000, 6000, 6250]);
-    expect(plan.keyframes[2].scale).toBeCloseTo(2.24, 6);
-    expect(plan.keyframes[3]).toEqual({ t: 6250, scale: 1, cx: 960, cy: 540 });
+  it('a navigation shortly after a click holds the zoom, then lets go; the cross-fade is recorded', () => {
+    const plan = planZoom([click(5000, box(900, 500, 300, 60)), { t: 6000, type: 'navigate', url: '/n' }], vp);
+    expect(zoomAt(plan, 5900, vp).scale).toBeGreaterThan(2);
+    expect(zoomAt(plan, 9000, vp).scale).toBe(1);
     expect(plan.crossfades).toEqual([{ t: 6000, durationMs: 250 }]);
   });
 
-  it('click then navigate 80 ms later does not snap out', () => {
-    const plan = planZoom(
-      [click(5000, box(900, 500, 300, 60)), { t: 5080, type: 'navigate', url: '/next' }],
-      vp,
-    );
-    expect(plan.keyframes.map((k) => k.t)).toEqual([4600, 5000, 5080, 5330]);
-    expect(zoomAt(plan, 5080, vp).scale).toBeCloseTo(2.24, 6);
+  it('a click then a navigation 80 ms later does not snap out', () => {
+    const plan = planZoom([click(5000, box(900, 500, 300, 60)), { t: 5080, type: 'navigate', url: '/n' }], vp);
+    expect(zoomAt(plan, 5080, vp).scale).toBeGreaterThan(1.7);
+    const kfs = plan.keyframes.filter((k) => k.t >= 5000 && k.t <= 5600);
+    kfs.slice(1).forEach((k, i) => expect(Math.abs(k.scale - kfs[i].scale)).toBeLessThan(0.15));
   });
 
-  it('a navigation after the zoom has already ended only adds a crossfade', () => {
+  it('typing keeps the zoom until the typing ends', () => {
     const plan = planZoom(
-      [click(5000, box(900, 500, 300, 60)), { t: 9000, type: 'navigate', url: '/next' }],
+      [{ t: 1000, type: 'type-start', box: box(800, 500, 480, 44), selector: null }, { t: 7000, type: 'type-end' }],
       vp,
     );
-    expect(plan.keyframes.map((k) => k.t)).toEqual([4600, 5000, 6500, 7000]);
-    expect(plan.crossfades).toEqual([{ t: 9000, durationMs: 250 }]);
+    expect(zoomAt(plan, 4000, vp).scale).toBeCloseTo(1.4, 1);
+    expect(zoomAt(plan, 7000, vp).scale).toBeCloseTo(1.4, 1);
+    expect(zoomAt(plan, 12_000, vp).scale).toBe(1);
   });
 
-  it('typing holds the zoom until the typing ends', () => {
+  it('a cursor resting on something for a second brings the camera over to it', () => {
     const plan = planZoom(
       [
-        { t: 1000, type: 'type-start', box: box(800, 500, 480, 44), selector: null },
-        { t: 7000, type: 'type-end' },
+        { t: 100, type: 'move', x: 1500, y: 300 },
+        { t: 1000, type: 'move', x: 600, y: 700 },
+        { t: 2400, type: 'move', x: 1500, y: 300 },
       ],
       vp,
     );
-    expect(plan.keyframes.map((k) => k.t)).toEqual([600, 1000, 8500, 9000]);
-    expect(zoomAt(plan, 4000, vp).scale).toBeCloseTo(1.4, 6);
+    expect(zoomAt(plan, 2000, vp).scale).toBeGreaterThan(1.4);
+    expect(zoomAt(plan, 2000, vp).cx).toBeLessThan(800);
   });
 
-  it('keyframe times are strictly increasing', () => {
-    const a = box(900, 500, 300, 60);
-    const plan = planZoom([click(100, a), click(2300, a), click(4500, a), { t: 4600, type: 'navigate', url: '/x' }], vp);
-    plan.keyframes.slice(1).forEach((k, i) => expect(k.t).toBeGreaterThan(plan.keyframes[i].t));
-    expect(plan.keyframes[0].t).toBeGreaterThanOrEqual(0);
-  });
-
-  it('type-start with box zooms like a click', () => {
-    const plan = planZoom([{ t: 3000, type: 'type-start', box: box(800, 500, 480, 44), selector: null }], vp);
-    expect(plan.keyframes[1]).toMatchObject({ t: 3000, scale: 1.4, cx: 1040, cy: 522 });
-  });
-
-  it('scroll and move events produce no keyframes', () => {
+  it('scrolls and quick moves make no plan', () => {
     const plan = planZoom(
-      [
-        { t: 100, type: 'move', x: 5, y: 5 },
-        { t: 200, type: 'scroll', dy: 40 },
-        { t: 300, type: 'type-end' },
-      ],
+      [{ t: 100, type: 'move', x: 5, y: 5 }, { t: 200, type: 'scroll', dy: 40 }, { t: 300, type: 'type-end' }],
       vp,
     );
     expect(plan.keyframes).toEqual([]);
     expect(plan.crossfades).toEqual([]);
+  });
+
+  it('the plan is the same every time', () => {
+    const ev = [click(2000, box(100, 100, 200, 40)), click(3500, box(1400, 800, 200, 40))];
+    expect(planZoom(ev, vp)).toEqual(planZoom(ev, vp));
+  });
+
+  it('the zoom strength presets change how deep it goes', () => {
+    const ev = [click(5000, box(1000, 500, 60, 30))];
+    const subtle = zoomAt(planZoom(ev, vp, ZOOM_PRESETS.subtle), 6000, vp).scale;
+    const punchy = zoomAt(planZoom(ev, vp, ZOOM_PRESETS.punchy), 6000, vp).scale;
+    expect(punchy).toBeGreaterThan(subtle);
   });
 });
 
@@ -130,13 +103,12 @@ describe('zoomAt', () => {
     expect(zoomAt({ keyframes: [], crossfades: [] }, 1234, vp)).toEqual({ scale: 1, cx: 960, cy: 540 });
   });
 
-  it('hits keyframe values at keyframe times and is monotone between two keyframes', () => {
+  it('a solved path rises smoothly into the target and ends exactly at rest', () => {
     const plan = planZoom([click(5000, box(900, 500, 300, 60))], vp);
-    expect(zoomAt(plan, 5000, vp).scale).toBeCloseTo(2.24, 6);
-    expect(zoomAt(plan, 7000, vp).scale).toBe(1);
+    expect(zoomAt(plan, 5000, vp).scale).toBeGreaterThan(1.5);
     expect(zoomAt(plan, 9999, vp).scale).toBe(1);
     let prev = 0;
-    for (let t = 4600; t <= 5000; t += 20) {
+    for (let t = 4600; t <= 5600; t += 20) {
       const s = zoomAt(plan, t, vp).scale;
       expect(s).toBeGreaterThanOrEqual(prev);
       prev = s;

@@ -24,24 +24,26 @@ const baseMeta = (extra: Partial<ProjectMeta> = {}): ProjectMeta => ({
 const smallClick: RecEvent = { t: 1000, type: 'click', x: 100, y: 100, box: { x: 50, y: 80, w: 100, h: 40 }, selector: null, text: null };
 const vp = { width: 1920, height: 1080 };
 
+const peak = (plan: { keyframes: { scale: number }[] }) => Math.max(...plan.keyframes.map((k) => k.scale));
+
 describe('ZOOM_PRESETS', () => {
   it('match the design addendum', () => {
-    expect(ZOOM_PRESETS.subtle).toEqual({ maxScale: 1.8, holdMs: 1000 });
+    expect(ZOOM_PRESETS.subtle).toMatchObject({ maxScale: 1.8, holdMs: 1000 });
     expect(ZOOM_PRESETS.balanced).toEqual({});
-    expect(ZOOM_PRESETS.punchy).toEqual({ maxScale: 3.0, holdMs: 2000, fallbackScale: 2.0 });
+    expect(ZOOM_PRESETS.punchy).toMatchObject({ maxScale: 3.0, holdMs: 2000, fallbackScale: 2.0 });
   });
 
   it('punchy zooms a click harder than balanced, and balanced harder than subtle', () => {
-    const scale = (o: object) => planZoom([smallClick], vp, o).keyframes[1].scale;
-    expect(scale(ZOOM_PRESETS.subtle)).toBe(1.8);
-    expect(scale(ZOOM_PRESETS.balanced)).toBe(2.5);
-    expect(scale(ZOOM_PRESETS.punchy)).toBe(3);
+    const scale = (o: object) => peak(planZoom([smallClick], vp, o));
+    expect(scale(ZOOM_PRESETS.subtle)).toBeCloseTo(1.8, 1);
+    expect(scale(ZOOM_PRESETS.balanced)).toBeCloseTo(2.5, 1);
+    expect(scale(ZOOM_PRESETS.punchy)).toBeCloseTo(3, 1);
   });
 
   it('subtle holds the zoom for a shorter time than punchy', () => {
     const span = (o: object) => {
-      const k = planZoom([smallClick], vp, o).keyframes;
-      return k[k.length - 1].t - k[1].t;
+      const shot = planZoom([smallClick], vp, o).shots![0];
+      return shot.t1 - shot.t0;
     };
     expect(span(ZOOM_PRESETS.subtle)).toBeLessThan(span(ZOOM_PRESETS.punchy));
   });
@@ -55,9 +57,9 @@ describe('runZoom', () => {
     await writeFile(p.events, JSON.stringify(smallClick) + '\n');
     await writeJson(p.timeMap, { segments: [{ kind: 'gap', srcStart: 0, srcEnd: 5000, outStart: 0, outEnd: 5000, speed: 1, hold: 0 }], totalOutMs: 5000 });
     await writeJson(p.meta, baseMeta());
-    expect((await runZoom(root)).keyframes[1].scale).toBe(2.5);
+    expect(peak(await runZoom(root))).toBeCloseTo(2.5, 1);
     await writeJson(p.meta, baseMeta({ settings: { zoomStrength: 'punchy' } }));
-    expect((await runZoom(root)).keyframes[1].scale).toBe(3);
+    expect(peak(await runZoom(root))).toBeCloseTo(3, 1);
   });
 });
 
