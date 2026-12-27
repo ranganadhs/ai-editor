@@ -97,6 +97,22 @@ describe('frameState', () => {
     expect(frameState(job({ zoomPlan, spotlight: true }), 60).spotlight).toBeNull();
   });
 
+  it('a short first shot does not pop the spotlight on when the next shot follows it', () => {
+    const rect = { x: 0, y: 0, w: 10, h: 10 };
+    const zoomPlan: ZoomPlan = { keyframes: [], crossfades: [], shots: [{ t0: 1000, t1: 1100, rect }, { t0: 1100, t1: 3000, rect }] };
+    const j = job({ zoomPlan, spotlight: true });
+    const a = frameState(j, 32).spotlight!.alpha; // 1067 ms
+    const b = frameState(j, 34).spotlight!.alpha; // 1133 ms
+    expect(b - a).toBeLessThan(0.3);
+  });
+
+  it('a neighbour with nothing to light does not hold the spotlight on', () => {
+    const rect = { x: 0, y: 0, w: 10, h: 10 };
+    const zoomPlan: ZoomPlan = { keyframes: [], crossfades: [], shots: [{ t0: 1000, t1: 3000, rect }, { t0: 3000, t1: 4000, rect: null }] };
+    const j = job({ zoomPlan, spotlight: true });
+    expect(frameState(j, 89).spotlight!.alpha).toBeLessThan(0.5); // 2967 ms: fading out
+  });
+
   it('crossfade alpha is 1 at the navigation frame, 0.5 halfway, and null after', () => {
     const zoomPlan: ZoomPlan = { keyframes: [], crossfades: [{ t: 2000, durationMs: 200 }] };
     const j = job({ zoomPlan });

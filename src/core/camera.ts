@@ -40,11 +40,13 @@ export function solveCamera(shots: Shot[], viewport: Viewport, o: CameraOptions)
   const dt = dtMs / 1000;
   const smoothSec = o.smoothMs / 1000;
 
+  // the camera heads for a shot `leadMs` early, but never before the previous shot's own moment has happened
+  const wake = sorted.map((s, i) => (i === 0 ? s.start - o.leadMs : Math.max(s.start - o.leadMs, sorted[i - 1].start)));
   const activeAt = (t: number): Shot | null => {
     let found: Shot | null = null;
-    for (const s of sorted) {
-      if (s.start - o.leadMs <= t && t < s.end) found = s;
-    }
+    sorted.forEach((s, i) => {
+      if (wake[i] <= t && t < s.end) found = s;
+    });
     return found;
   };
 
@@ -52,7 +54,7 @@ export function solveCamera(shots: Shot[], viewport: Viewport, o: CameraOptions)
   const emit = (t: number, s: State) => out.push({ t, scale: s.scale, cx: s.cx, cy: s.cy });
   const cur: State = { ...rest };
   const vel = { s: { v: 0 }, x: { v: 0 }, y: { v: 0 } };
-  let t = Math.max(0, sorted[0].start - o.leadMs);
+  let t = Math.max(0, wake[0]);
   emit(t, cur);
 
   const settled = () =>
@@ -69,9 +71,9 @@ export function solveCamera(shots: Shot[], viewport: Viewport, o: CameraOptions)
       Object.assign(cur, rest);
       if (out[out.length - 1].t === t) out.pop(); // the frame we just solved is the rest frame
       emit(t, cur);
-      const next = sorted.find((s) => s.start - o.leadMs > t);
-      if (!next) break;
-      t = Math.max(t + dtMs, next.start - o.leadMs);
+      const nextWake = wake.find((w) => w > t);
+      if (nextWake === undefined) break;
+      t = Math.max(t + dtMs, nextWake);
       emit(t, cur);
       vel.s.v = vel.x.v = vel.y.v = 0;
       continue;

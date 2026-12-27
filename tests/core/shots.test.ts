@@ -66,9 +66,31 @@ describe('planShots', () => {
   });
 
   it('a cursor resting 1 s makes a hover shot starting 300 ms in, ending when it moves on', () => {
-    const { shots } = planShots([move(1000, 900, 500), move(1010, 902, 501), move(2200, 100, 100)], vp, O);
+    const { shots } = planShots([move(700, 100, 100), move(1000, 900, 500), move(1010, 902, 501), move(2200, 100, 100)], vp, O);
     expect(shots).toHaveLength(1);
     expect(shots[0]).toMatchObject({ start: 1300, end: 2200, scale: 1.5, cx: 900, cy: 500, rect: null });
+  });
+
+  it('a cursor that slows to a stop still counts as resting', () => {
+    const ev = [880, 930, 942, 952, 958, 960].map((x, i) => move(1000 + i * 33, x, 500));
+    ev.push(move(4200, 100, 100));
+    const { shots } = planShots(ev, vp, O);
+    expect(shots).toHaveLength(1);
+    expect(Math.abs(shots[0].cx - 956)).toBeLessThan(15);
+  });
+
+  it('a cursor parked where it started, with no movement leading up to it, is not a hover', () => {
+    expect(planShots([move(0, 500, 500), move(5000, 100, 100)], vp, O).shots).toEqual([]);
+  });
+
+  it('a hover followed by a click shortly after stays zoomed instead of letting go', () => {
+    const { shots } = planShots(
+      [move(700, 100, 100), move(1000, 900, 500), move(3500, 100, 100), click(5200, box(900, 500, 300, 60), 1000, 520)],
+      vp,
+      O,
+    );
+    expect(shots.length).toBeGreaterThan(1);
+    expect(shots[0].end).toBe(shots[1].start);
   });
 
   it('a short pause, a final move, and a rest that ends in a click at the same spot make no hover shot', () => {

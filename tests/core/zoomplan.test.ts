@@ -67,6 +67,7 @@ describe('planZoom', () => {
     const plan = planZoom(
       [
         { t: 100, type: 'move', x: 1500, y: 300 },
+        { t: 700, type: 'move', x: 900, y: 500 },
         { t: 1000, type: 'move', x: 600, y: 700 },
         { t: 2400, type: 'move', x: 1500, y: 300 },
       ],
@@ -113,6 +114,22 @@ describe('zoomAt', () => {
       expect(s).toBeGreaterThanOrEqual(prev);
       prev = s;
     }
+  });
+});
+
+describe('the camera has arrived when the click happens', () => {
+  const small = { width: 1280, height: 720 };
+  const inView = (plan: ReturnType<typeof planZoom>, t: number, x: number, y: number) => {
+    const z = zoomAt(plan, t, small);
+    return Math.abs(x - z.cx) <= small.width / (2 * z.scale) && Math.abs(y - z.cy) <= small.height / (2 * z.scale);
+  };
+  it('after a long pan across the page', () => {
+    const plan = planZoom([click(1000, box(60, 80, 80, 40)), click(2500, box(1100, 600, 80, 40))], small);
+    expect(inView(plan, 2500, 1140, 620)).toBe(true);
+  });
+  it('and a quick second click does not pull the camera away before the first click', () => {
+    const plan = planZoom([click(1000, box(60, 80, 80, 40)), click(1300, box(1100, 600, 80, 40))], small);
+    expect(inView(plan, 1000, 100, 100)).toBe(true);
   });
 });
 

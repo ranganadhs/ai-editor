@@ -54,7 +54,7 @@ function drawCursor(ctx: CanvasRenderingContext2D, x: number, y: number, press: 
 }
 
 /** Softly dims the page except the element the camera is looking at: padded, rounded and feathered. */
-function drawSpotlight(ctx: CanvasRenderingContext2D, job: RenderJob, sp: NonNullable<FrameState['spotlight']>) {
+function drawSpotlight(ctx: CanvasRenderingContext2D, job: RenderJob, sp: NonNullable<FrameState['spotlight']>, zoom: number) {
   const { width: W, height: H } = job.viewport;
   const pad = 14;
   const w = Math.max(sp.rect.w + 2 * pad, 96);
@@ -62,7 +62,7 @@ function drawSpotlight(ctx: CanvasRenderingContext2D, job: RenderJob, sp: NonNul
   const x = sp.rect.x + sp.rect.w / 2 - w / 2;
   const y = sp.rect.y + sp.rect.h / 2 - h / 2;
   ctx.save();
-  ctx.filter = 'blur(7px)';
+  ctx.filter = `blur(${7 * zoom * job.outScale}px)`; // a canvas filter ignores the transform, so scale it by hand
   ctx.beginPath();
   ctx.rect(-2 * W, -2 * H, 5 * W, 5 * H);
   ctx.roundRect(x, y, w, h, 14);
@@ -73,7 +73,7 @@ function drawSpotlight(ctx: CanvasRenderingContext2D, job: RenderJob, sp: NonNul
 
 /** Ripples and the cursor, in CSS pixels under the camera. */
 function drawOverlays(ctx: CanvasRenderingContext2D, job: RenderJob, s: FrameState) {
-  if (s.spotlight) drawSpotlight(ctx, job, s.spotlight);
+  if (s.spotlight) drawSpotlight(ctx, job, s.spotlight, s.scale);
   for (const r of s.ripples) {
     ctx.beginPath();
     ctx.arc(r.x, r.y, 10 + 30 * r.progress, 0, Math.PI * 2);

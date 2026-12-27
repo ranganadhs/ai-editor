@@ -3,8 +3,8 @@ import { solveCamera } from './camera';
 import { planShots, type ShotOptions } from './shots';
 
 export interface ZoomOptions extends ShotOptions {
-  /** The camera starts moving this long before the thing it looks at. */
-  leadMs: number;
+  /** The camera starts moving this long before the thing it looks at; by default long enough to arrive (about 2.4 spring time constants). */
+  leadMs?: number;
   /** How quickly the camera settles: the time constant of its spring. */
   smoothMs: number;
 }
@@ -16,18 +16,17 @@ export const DEFAULT_ZOOM: ZoomOptions = {
   fallbackScale: 1.6,
   mergeWindowMs: 2000,
   holdMs: 1500,
-  leadMs: 400,
   crossfadeMs: 250,
   dwellMs: 700,
   hoverScale: 1.5,
-  smoothMs: 450,
+  smoothMs: 300,
 };
 
 /** The three zoom strengths offered to the user (Balanced is the defaults above). */
 export const ZOOM_PRESETS: Record<ZoomStrength, Partial<ZoomOptions>> = {
-  subtle: { maxScale: 1.8, holdMs: 1000, hoverScale: 1.3, smoothMs: 600 },
+  subtle: { maxScale: 1.8, holdMs: 1000, hoverScale: 1.3, smoothMs: 400 },
   balanced: {},
-  punchy: { maxScale: 3.0, holdMs: 2000, fallbackScale: 2.0, hoverScale: 1.7, smoothMs: 330 },
+  punchy: { maxScale: 3.0, holdMs: 2000, fallbackScale: 2.0, hoverScale: 1.7, smoothMs: 230 },
 };
 
 type Viewport = { width: number; height: number };
@@ -40,7 +39,7 @@ export function easeInOutCubic(p: number): number {
 export function planZoom(events: RecEvent[], viewport: Viewport, opts: Partial<ZoomOptions> = {}, fps = 30): ZoomPlan {
   const o = { ...DEFAULT_ZOOM, ...opts };
   const { shots, crossfades } = planShots(events, viewport, o);
-  const keyframes = solveCamera(shots, viewport, { fps, leadMs: o.leadMs, smoothMs: o.smoothMs });
+  const keyframes = solveCamera(shots, viewport, { fps, leadMs: o.leadMs ?? Math.round(2.4 * o.smoothMs), smoothMs: o.smoothMs });
   return {
     keyframes,
     crossfades,

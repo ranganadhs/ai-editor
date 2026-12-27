@@ -50,18 +50,21 @@ export const SPOTLIGHT_FADE_MS = 250;
 const lerp = (a: number, b: number, p: number) => a + (b - a) * p;
 
 function spotlightAt(job: RenderJob, t: number): FrameState['spotlight'] {
-  const shots = job.zoomPlan.shots;
-  if (!job.spotlight || !shots) return null;
+  const shots = (job.zoomPlan.shots ?? []).filter((s): s is { t0: number; t1: number; rect: Box } => s.rect !== null);
+  if (!job.spotlight || shots.length === 0) return null;
+  const joined = (a: { t1: number }, b: { t0: number }) => Math.abs(a.t1 - b.t0) < 1;
   let best: FrameState['spotlight'] = null;
   for (const shot of shots) {
     if (t < shot.t0 || t >= shot.t1) continue;
-    // shots that follow each other directly keep the light on and glide the lit region across
-    const before = shots.find((o) => o !== shot && Math.abs(o.t1 - shot.t0) < 1);
-    const after = shots.some((o) => o !== shot && Math.abs(o.t0 - shot.t1) < 1);
-    const alpha = Math.min(1, before ? 1 : (t - shot.t0) / SPOTLIGHT_FADE_MS, after ? 1 : (shot.t1 - t) / SPOTLIGHT_FADE_MS);
-    if (!shot.rect) continue; // nothing real to light: a hover, or a click with no element
+    // shots that follow each other directly are one stretch of light: it fades in once, glides across, fades out once
+    const before = shots.find((o) => o !== shot && joined(o, shot));
+    let chainStart = shot.t0;
+    for (let c = before; c; c = shots.find((o) => o !== c && joined(o, c!))) chainStart = c.t0;
+    let chainEnd = shot.t1;
+    for (let c: typeof shot | undefined = shot; c; c = shots.find((o) => o !== c && joined(c!, o))) chainEnd = c.t1;
+    const alpha = Math.min(1, (t - chainStart) / SPOTLIGHT_FADE_MS, (chainEnd - t) / SPOTLIGHT_FADE_MS);
     let rect = shot.rect;
-    if (before?.rect) {
+    if (before) {
       const p = clamp((t - shot.t0) / SPOTLIGHT_FADE_MS, 0, 1);
       const a = before.rect;
       rect = { x: lerp(a.x, rect.x, p), y: lerp(a.y, rect.y, p), w: lerp(a.w, rect.w, p), h: lerp(a.h, rect.h, p) };

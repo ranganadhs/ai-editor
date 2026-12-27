@@ -122,12 +122,14 @@ describe('setProjectSettings', () => {
     }
   });
 
-  it('turning the spotlight on discards only the render', async () => {
+  it('turning the spotlight on re-plans the camera (so older projects get their shots) but keeps the script and timing', async () => {
     const { root, p } = await project();
     const meta = await setProjectSettings(root, { spotlight: true });
     expect(meta.settings?.spotlight).toBe(true);
     expect(await exists(p.final)).toBe(false);
-    expect(await exists(p.zoomPlan)).toBe(true);
+    expect(await exists(p.zoomPlan)).toBe(false);
+    expect(await exists(p.timeMap)).toBe(true);
+    expect(await exists(p.script)).toBe(true);
   });
 
   it('keeps the previous clip while re-rendering when keepFinal is set', async () => {

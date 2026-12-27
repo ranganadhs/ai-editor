@@ -20,12 +20,13 @@ export async function setProjectSettings(root: string, patch: ProjectSettings, o
   const voiceChanged = patch.voice !== undefined && patch.voice !== old.voice;
   const renderChanged =
     (patch.source !== undefined && patch.source !== (old.source ?? 'auto')) ||
-    (patch.quality !== undefined && patch.quality !== (old.quality ?? 'standard')) ||
-    (patch.spotlight !== undefined && patch.spotlight !== (old.spotlight ?? false));
+    (patch.quality !== undefined && patch.quality !== (old.quality ?? 'standard'));
+  // the spotlight reads the camera plan's shots, which older plans lack, so it re-plans too
+  const spotlightChanged = patch.spotlight !== undefined && patch.spotlight !== (old.spotlight ?? false);
   meta.settings = next;
   await writeJson(p.meta, meta);
   if (voiceChanged) await invalidateFrom(root, 'voice', opts);
-  else if (zoomChanged) await invalidateFrom(root, 'zoom', opts);
+  else if (zoomChanged || spotlightChanged) await invalidateFrom(root, 'zoom', opts);
   else if (renderChanged) await invalidateFrom(root, 'render', opts);
   return readJson(p.meta, ProjectMetaSchema);
 }
