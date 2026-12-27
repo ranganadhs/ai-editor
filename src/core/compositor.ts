@@ -1,5 +1,6 @@
 import type { DomSession } from '../project/dom';
 import type { RecEvent, TimeMap, ZoomPlan } from '../project/types';
+import { cursorAtSmooth, pressAt } from './cursorpath';
 import { outToSrc } from './timemap';
 import { zoomAt } from './zoomplan';
 
@@ -33,6 +34,8 @@ export interface FrameState {
   cx: number;
   cy: number;
   cursor: { x: number; y: number } | null;
+  /** Cursor size factor: dips for a moment when a click lands. */
+  press: number;
   ripples: { x: number; y: number; progress: number }[];
   fade: { fromSrcFrame: number; alpha: number } | null;
 }
@@ -57,23 +60,6 @@ export function srcMsAt(job: RenderJob, outFrame: number): number {
 
 export function totalFrames(job: RenderJob): number {
   return Math.ceil((job.totalOutMs * job.fps) / 1000);
-}
-
-function cursorAt(events: RecEvent[], t: number): { x: number; y: number } | null {
-  let before: { t: number; x: number; y: number } | null = null;
-  let after: { t: number; x: number; y: number } | null = null;
-  for (const e of events) {
-    if (e.type !== 'move' && e.type !== 'click') continue;
-    if (e.t <= t) before = e;
-    else {
-      after = e;
-      break;
-    }
-  }
-  if (!before) return null;
-  if (!after) return { x: before.x, y: before.y };
-  const p = (t - before.t) / (after.t - before.t);
-  return { x: before.x + (after.x - before.x) * p, y: before.y + (after.y - before.y) * p };
 }
 
 export function frameState(job: RenderJob, outFrame: number): FrameState {
@@ -104,7 +90,8 @@ export function frameState(job: RenderJob, outFrame: number): FrameState {
     scale: zoom.scale,
     cx: zoom.cx,
     cy: zoom.cy,
-    cursor: cursorAt(job.events, t),
+    cursor: cursorAtSmooth(job.events, t),
+    press: pressAt(job.events, t),
     ripples,
     fade,
   };

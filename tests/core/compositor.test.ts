@@ -43,8 +43,16 @@ describe('frameState', () => {
   it('cursor is null before the first move and interpolates halfway between two moves', () => {
     const j = job({ events: [move(1000, 0, 0), move(2000, 100, 200)] });
     expect(frameState(j, 0).cursor).toBeNull();
-    expect(frameState(j, 45).cursor).toEqual({ x: 50, y: 100 });
+    expect(frameState(j, 45).cursor!.x).toBeCloseTo(50, 6);
+    expect(frameState(j, 45).cursor!.y).toBeCloseTo(100, 6);
     expect(frameState(j, 120).cursor).toEqual({ x: 100, y: 200 });
+  });
+
+  it('the cursor shrinks as a click lands and recovers', () => {
+    const j = job({ events: [click(1000, 40, 50)] });
+    expect(frameState(j, 20).press).toBe(1);
+    expect(frameState(j, 33).press).toBeLessThan(1);
+    expect(frameState(j, 45).press).toBe(1);
   });
 
   it('ripple progress is 0.5 at 200 ms after a click and gone at 400 ms', () => {
