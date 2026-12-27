@@ -137,6 +137,7 @@ export async function runRender(
     framesDir: p.framesDir,
     ...renderScales(meta),
     source: renderSource(meta),
+    spotlight: meta.settings?.spotlight === true,
     dom: await loadRenderDom(root, meta),
   };
   await writeJson(p.renderJob, job);

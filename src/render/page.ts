@@ -29,9 +29,13 @@ function loadFrame(job: RenderJob, index: number): Promise<HTMLImageElement> {
   return p;
 }
 
-function drawCursor(ctx: CanvasRenderingContext2D, x: number, y: number) {
+function drawCursor(ctx: CanvasRenderingContext2D, x: number, y: number, press: number) {
   ctx.save();
   ctx.translate(x, y);
+  ctx.scale(1.2 * press, 1.2 * press); // the tip stays on the point while the arrow presses in
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
+  ctx.shadowBlur = 4;
+  ctx.shadowOffsetY = 1.5;
   ctx.beginPath();
   ctx.moveTo(0, 0);
   ctx.lineTo(0, 18);
@@ -49,8 +53,27 @@ function drawCursor(ctx: CanvasRenderingContext2D, x: number, y: number) {
   ctx.restore();
 }
 
+/** Softly dims the page except the element the camera is looking at: padded, rounded and feathered. */
+function drawSpotlight(ctx: CanvasRenderingContext2D, job: RenderJob, sp: NonNullable<FrameState['spotlight']>, zoom: number) {
+  const { width: W, height: H } = job.viewport;
+  const pad = 14;
+  const w = Math.max(sp.rect.w + 2 * pad, 96);
+  const h = Math.max(sp.rect.h + 2 * pad, 48);
+  const x = sp.rect.x + sp.rect.w / 2 - w / 2;
+  const y = sp.rect.y + sp.rect.h / 2 - h / 2;
+  ctx.save();
+  ctx.filter = `blur(${7 * zoom * job.outScale}px)`; // a canvas filter ignores the transform, so scale it by hand
+  ctx.beginPath();
+  ctx.rect(-2 * W, -2 * H, 5 * W, 5 * H);
+  ctx.roundRect(x, y, w, h, 14);
+  ctx.fillStyle = `rgba(8, 10, 20, ${0.38 * sp.alpha})`;
+  ctx.fill('evenodd');
+  ctx.restore();
+}
+
 /** Ripples and the cursor, in CSS pixels under the camera. */
-function drawOverlays(ctx: CanvasRenderingContext2D, s: FrameState) {
+function drawOverlays(ctx: CanvasRenderingContext2D, job: RenderJob, s: FrameState) {
+  if (s.spotlight) drawSpotlight(ctx, job, s.spotlight, s.scale);
   for (const r of s.ripples) {
     ctx.beginPath();
     ctx.arc(r.x, r.y, 10 + 30 * r.progress, 0, Math.PI * 2);
@@ -58,7 +81,7 @@ function drawOverlays(ctx: CanvasRenderingContext2D, s: FrameState) {
     ctx.lineWidth = 3;
     ctx.stroke();
   }
-  if (s.cursor) drawCursor(ctx, s.cursor.x, s.cursor.y);
+  if (s.cursor) drawCursor(ctx, s.cursor.x, s.cursor.y, s.press);
 }
 
 function underCamera(ctx: CanvasRenderingContext2D, job: RenderJob, s: FrameState, fn: () => void) {
@@ -80,7 +103,7 @@ async function draw(ctx: CanvasRenderingContext2D, job: RenderJob, s: FrameState
     const size = outputSize(job);
     ctx.drawImage(bitmap, 0, 0, size.width, size.height);
     bitmap.close();
-    underCamera(ctx, job, s, () => drawOverlays(ctx, s));
+    underCamera(ctx, job, s, () => drawOverlays(ctx, job, s));
     return;
   }
   ctx.fillStyle = '#000';
@@ -94,7 +117,7 @@ async function draw(ctx: CanvasRenderingContext2D, job: RenderJob, s: FrameState
       ctx.drawImage(fadeFrame, 0, 0, W, H);
       ctx.globalAlpha = 1;
     }
-    drawOverlays(ctx, s);
+    drawOverlays(ctx, job, s);
   });
 }
 

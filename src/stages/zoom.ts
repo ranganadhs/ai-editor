@@ -9,7 +9,7 @@ export async function runZoom(root: string): Promise<ZoomPlan> {
   const meta = await readJson(p.meta, ProjectMetaSchema);
   const timeMap = await readJson(p.timeMap, TimeMapSchema);
   const events = remapEvents(await readEvents(p.events), timeMap);
-  const plan = planZoom(events, meta.viewport, ZOOM_PRESETS[meta.settings?.zoomStrength ?? 'balanced']);
+  const plan = planZoom(events, meta.viewport, ZOOM_PRESETS[meta.settings?.zoomStrength ?? 'balanced'], meta.fps);
   await writeJson(p.zoomPlan, plan);
   return plan;
 }

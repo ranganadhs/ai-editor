@@ -216,8 +216,9 @@ describe('runRetime / runZoom', () => {
 
     const plan = await runZoom(root);
     expect((await readJson(p.zoomPlan, ZoomPlanSchema)).keyframes).toEqual(plan.keyframes);
-    const zoomedIn = plan.keyframes.find((k) => k.scale > 1.3)!;
-    expect(zoomedIn.t).toBeCloseTo(beatSeg.outStart + 1000, 6);
+    // the click lands 1 s into the beat: the camera is already in by then, and the shot is anchored there
+    expect(plan.shots![0].t0).toBeCloseTo(beatSeg.outStart + 1000, 6);
+    expect(plan.keyframes.find((k) => k.scale > 1.3)!.t).toBeLessThanOrEqual(beatSeg.outStart + 1000);
   });
 
   it('with no events at all the zoom plan is empty', async () => {

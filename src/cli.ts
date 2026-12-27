@@ -15,7 +15,7 @@ import { fixWord } from './review/transcript';
 
 const USAGE = `usage:
   ai-editor doctor
-  ai-editor process <project> [--from <stage>] [--auto] [--source auto|pixel] [--quality standard|high]
+  ai-editor process <project> [--from <stage>] [--auto] [--source auto|pixel] [--quality standard|high] [--spotlight on|off]
   ai-editor approve <project>
   ai-editor transcript <project>            show what was heard and which words are in doubt
   ai-editor fix <project> <wrong> <right>   correct a word everywhere in the transcript
@@ -35,7 +35,7 @@ async function main(argv: string[]): Promise<number> {
       const { values, positionals } = parseArgs({
         args: rest,
         allowPositionals: true,
-        options: { from: { type: 'string' }, auto: { type: 'boolean' }, source: { type: 'string' }, quality: { type: 'string' } },
+        options: { from: { type: 'string' }, auto: { type: 'boolean' }, source: { type: 'string' }, quality: { type: 'string' }, spotlight: { type: 'string' } },
       });
       const root = positionals[0];
       if (!root) return (console.error(USAGE), 2);

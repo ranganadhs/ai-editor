@@ -49,6 +49,8 @@ export const ProjectSettingsSchema = z.object({
   source: z.enum(['auto', 'pixel']).optional(),
   /** `standard` renders at the recorded view size; `high` at twice that. */
   quality: z.enum(['standard', 'high']).optional(),
+  /** Dim everything except what the camera is looking at. Off unless asked for. */
+  spotlight: z.boolean().optional(),
 });
 export type ProjectSettings = z.infer<typeof ProjectSettingsSchema>;
 
@@ -132,5 +134,9 @@ export type ZoomKeyframe = z.infer<typeof ZoomKeyframeSchema>;
 export const ZoomPlanSchema = z.object({
   keyframes: z.array(ZoomKeyframeSchema),
   crossfades: z.array(z.object({ t: z.number(), durationMs: z.number() })),
+  /** `linear` plans hold one keyframe per frame (a solved camera path); older plans ease between sparse keyframes. */
+  interp: z.enum(['eased', 'linear']).optional(),
+  /** What the camera is looking at and when, in output time; the spotlight dims everything else. */
+  shots: z.array(z.object({ t0: z.number(), t1: z.number(), rect: BoxSchema.nullable() })).optional(),
 });
 export type ZoomPlan = z.infer<typeof ZoomPlanSchema>;
