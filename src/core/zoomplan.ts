@@ -168,7 +168,8 @@ export function zoomAt(
   }
   const a = kfs[lo];
   const b = kfs[hi];
-  const e = easeInOutCubic((tMs - a.t) / (b.t - a.t));
+  const p = (tMs - a.t) / (b.t - a.t);
+  const e = plan.interp === 'linear' ? p : easeInOutCubic(p);
   return {
     scale: a.scale + (b.scale - a.scale) * e,
     cx: a.cx + (b.cx - a.cx) * e,

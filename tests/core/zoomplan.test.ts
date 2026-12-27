@@ -143,3 +143,16 @@ describe('zoomAt', () => {
     }
   });
 });
+
+describe('zoomAt interpolation', () => {
+  const kfs = [
+    { t: 0, scale: 1, cx: 960, cy: 540 },
+    { t: 100, scale: 2, cx: 960, cy: 540 },
+  ];
+  it('linear plans interpolate linearly', () => {
+    expect(zoomAt({ keyframes: kfs, crossfades: [], interp: 'linear' }, 25, vp).scale).toBeCloseTo(1.25, 9);
+  });
+  it('plans without interp keep the eased curve', () => {
+    expect(zoomAt({ keyframes: kfs, crossfades: [] }, 25, vp).scale).toBeLessThan(1.1);
+  });
+});

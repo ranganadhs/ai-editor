@@ -132,5 +132,9 @@ export type ZoomKeyframe = z.infer<typeof ZoomKeyframeSchema>;
 export const ZoomPlanSchema = z.object({
   keyframes: z.array(ZoomKeyframeSchema),
   crossfades: z.array(z.object({ t: z.number(), durationMs: z.number() })),
+  /** `linear` plans hold one keyframe per frame (a solved camera path); older plans ease between sparse keyframes. */
+  interp: z.enum(['eased', 'linear']).optional(),
+  /** What the camera is looking at and when, in output time; the spotlight dims everything else. */
+  shots: z.array(z.object({ t0: z.number(), t1: z.number(), rect: BoxSchema })).optional(),
 });
 export type ZoomPlan = z.infer<typeof ZoomPlanSchema>;
