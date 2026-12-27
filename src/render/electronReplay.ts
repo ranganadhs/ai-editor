@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { AssetIndexSchema, readDomEvents, type AssetIndex, type DomLine, type DomSession } from '../project/dom';
+import { bundleFile } from './bundlePath';
 import type { DomFrameRequest, ReplayBackend } from './domFrames';
 
 interface Replay {
@@ -72,8 +73,14 @@ export class ElectronReplayBackend implements ReplayBackend {
     const answer = async (request: Request): Promise<Response> => {
       const url = request.url;
       if (url.startsWith(bundleUrl)) {
-        const name = decodeURIComponent(url.slice(bundleUrl.length).split(/[?#]/)[0]);
-        const body = await readFile(join(this.bundleDir, name)).catch(() => null);
+        let name = '';
+        try {
+          name = decodeURIComponent(url.slice(bundleUrl.length).split(/[?#]/)[0]);
+        } catch {
+          /* an undecodable name is refused below */
+        }
+        const file = bundleFile(this.bundleDir, name);
+        const body = file ? await readFile(file).catch(() => null) : null;
         return body ? new Response(body, { headers: { 'content-type': MIME[extname(name)] ?? 'application/octet-stream' } }) : new Response('not found', { status: 404 });
       }
       const entry = index[url.split('#')[0]];
